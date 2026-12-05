@@ -17,7 +17,7 @@ const SLOT_CONFIG = [
 
 
 const TEAM_SIZE = 5;               // 編成枠は5固定
-const OPT_VERSION = "v7.4 ダークライ（ナイトメア）・ムウマージ（マジカルフレイム）の追加、伝説・幻の同時編成不可、コピー不可スキル（2026-12-05）";   // アップロードの確認用。コードを更新するたびに書き換える
+const OPT_VERSION = "v7.5 JSONを同じ場所から読むように変更／v7.4 ダークライ（ナイトメア）・ムウマージ（マジカルフレイム）の追加、伝説・幻の同時編成不可、コピー不可スキル（2026-12-05）";   // アップロードの確認用。コードを更新するたびに書き換える
 // 料理優先モード：食材数がこの数以上の料理を作れた食事に、ボーナス点を足して探索する（ボーナスは探索用の点で、表示するエナジーには入れない）
 const PRIO_MIN_COUNT = 100;
 const PRIO_BONUS = 1e6;
@@ -30,7 +30,7 @@ function prioBonus(set, r) { return set.priority === "cook" && r.count >= PRIO_M
 //  ・チームにいる間はげんきが10分ごとに1減る（ボックス内は減らない）
 //  ・起床時に回復するのは「睡眠中にチームにいたポケモン」だけ（睡眠スコア100→げんき100）
 //  ・げんきの帯でお手伝い時間が変わる。回復スキル・料理チャンスS・料理パワーアップS・エナジーチャージ・食材セレクト・きのみバースト系を反映
-const ENERGY_JSON_URL = "https://simulator.tofumentalpapa.com/energy_data.json";
+const ENERGY_JSON_URL = "energy_data.json";   // このページと同じ場所のファイルを読む（テスト環境でも、そこに置いたJSONが使われる）
 const LANG = "jp";                 // 英語版は "en"
 let ENERGY = null;
 let ING_NAMES = [], ING_BASE = [], ING_BY_LANG = {}, ING_BY_JP = {}, KN = 0, TYPE_NAMES = [];
@@ -3072,7 +3072,7 @@ function runOptimizer() {
 }
 
 /* ===== 起動 ===== */
-const POKEMON_JSON_URL = "https://simulator.tofumentalpapa.com/pokemon_data.json";
+const POKEMON_JSON_URL = "pokemon_data.json";   // 同上
 /* ===== ポケモンデータの読み込み（失敗しても前回のデータで動くようにする）===== */
 const POKEMON_CACHE_KEY = "pks_pokemon_db_cache_v1";
 function showDataError(msg) {
