@@ -17,7 +17,7 @@ const SLOT_CONFIG = [
 
 
 const TEAM_SIZE = 5;               // 編成枠は5固定
-const OPT_VERSION = "v7.3 1日フル稼働の目安に、自分のおてぼを反映（2026-12-03）";   // アップロードの確認用。コードを更新するたびに書き換える
+const OPT_VERSION = "v7.4 ダークライ（ナイトメア）・ムウマージ（マジカルフレイム）の追加、伝説・幻の同時編成不可、コピー不可スキル（2026-12-05）";   // アップロードの確認用。コードを更新するたびに書き換える
 // 料理優先モード：食材数がこの数以上の料理を作れた食事に、ボーナス点を足して探索する（ボーナスは探索用の点で、表示するエナジーには入れない）
 const PRIO_MIN_COUNT = 100;
 const PRIO_BONUS = 1e6;
@@ -61,6 +61,44 @@ const DEFAULT_BB = {
   }
 };
 const GIFT_VALUES = [4, 6, 8, 10, 12, 15, 17];   // プレゼント（デリバード）Lv1〜7。Lv7は17個（2026-12-03に16→17へ修正）
+/* ===== v7.4 追加：ナイトメア（ダークライ）・マジカルフレイム（ムウマージ）・伝説/幻の同時編成ルール ===== */
+// ナイトメア：カビゴンのエナジーをN増やす（エナジーチャージMの派生）。同時に、チームのあくタイプ以外のポケモンのげんきが12下がる（スキルレベルによらず固定）
+const NIGHTMARE = { jp: "ナイトメア", energy: [2640, 3753, 5178, 7149, 9870, 13638, 18515], genkiDown: 12, immuneType: "あく" };
+// マジカルフレイム（料理アドバンスS）：なべ容量の拡張（料理パワーアップSと同じ値）＋料理の大成功率アップ（料理チャンスSの約半分。Lv7は+5%）
+const MAGICAL_FLAME_PREFIX = "マジカルフレイム";
+const MAGICAL_FLAME_GREAT_LV7 = 0.05;
+// ものまね・へんしん（バリヤード・メタモン）でコピーできないスキル
+const NO_COPY_SKILLS = ["ナイトメア", "いやしのはどう", "りゅうせいぐん", "サイコブレイク"];
+// 伝説・幻ポケモンは、同時に編成できない（ラティアスとラティオスの2体だけは、同時に編成できる）
+const LEGEND_NAMES = ["エンテイ", "ライコウ", "スイクン", "ダークライ", "クレセリア", "ミュウ", "ミュウツー", "ラティアス", "ラティオス"];
+function teamOk(team, C) {
+  const leg = [];
+  for (const i of team) if (LEGEND_NAMES.includes(C[i].name)) leg.push(C[i].name);
+  if (leg.length <= 1) return true;
+  return leg.length === 2 && leg.includes("ラティアス") && leg.includes("ラティオス");
+}
+function schedOk(sched, C) {
+  for (const blk of sched) if (!teamOk(blk, C)) return false;
+  return true;
+}
+// 候補の中から、同時に編成できる最大の人数（上限size）
+function maxValidTeamSize(C, size) {
+  let nonLeg = 0; const names = new Set();
+  for (const c of C) { if (LEGEND_NAMES.includes(c.name)) names.add(c.name); else nonLeg++; }
+  const legMax = names.size === 0 ? 0 : (names.has("ラティアス") && names.has("ラティオス") ? 2 : 1);
+  return Math.min(size, nonLeg + legMax);
+}
+// ルールを守った初期の編成（order=候補の番号を並べた順）。伝説・幻でないポケモンを先に入れ、足りなければ伝説・幻を入れる
+function makeValidTeam(order, C, size) {
+  const nonLeg = order.filter(i => !LEGEND_NAMES.includes(C[i].name));
+  let leg = order.filter(i => LEGEND_NAMES.includes(C[i].name));
+  const la = leg.find(i => C[i].name === "ラティアス"), lo = leg.find(i => C[i].name === "ラティオス");
+  if (la !== undefined && lo !== undefined) leg = [la, lo].concat(leg.filter(i => i !== la && i !== lo));
+  const team = nonLeg.slice(0, size);
+  for (const i of leg) { if (team.length >= size) break; if (teamOk(team.concat([i]), C)) team.push(i); }
+  return team;
+}
+
 const DEFAULT_INGGET = {   // 食材ゲットS：ランダムな食材を獲得（リサーチノートに記録済みの食材から）
   jp: "食材ゲットS", en: "Ingredient Magnet S",
   values: [6, 8, 11, 14, 17, 21, 24],
@@ -249,6 +287,8 @@ function detectSkillKind(p) {
   const t = p.skillType;
   if (t && t.includes("スキルコピー")) return "copy";                            // バリヤード（ものまね）・メタモン（へんしん）
   if (p.skillIngredients && p.skillIngredients.length > 0 && p.skillIngCount > 0) return "ingsel";
+  if (t === NIGHTMARE.jp) return "nightmare";                                    // ダークライ
+  if (t && t.startsWith(MAGICAL_FLAME_PREFIX)) return "advance";                // ムウマージ（料理アドバンスS）
   const HP = G.healingPulse, IG = SE.ingGet;
   if (HP && t === HP[LANG]) return "heal2";                                     // ラティアス
   if (IG && t === IG[LANG]) {                                                   // 食材ゲットS（標準／プラス／プレゼント）
@@ -287,6 +327,13 @@ function skillParams(pokemon, kind0, L, m) {
       P.ingSel = [];
       const per = pokemon.skillIngCount * m.ingSel / pokemon.skillIngredients.length;
       for (const nm of pokemon.skillIngredients) { const idx = ING_BY_LANG[nm]; if (idx !== undefined) P.ingSel.push([idx, per]); }
+      break;
+    }
+    case "nightmare": P.val = NIGHTMARE.energy[lv7 - 1]; break;
+    case "advance": {   // マジカルフレイム：なべ容量は料理パワーアップSと同じ。大成功率は料理チャンスSの半分（Lv7は5%）
+      P.val = PW.powerup.values[lv7 - 1];
+      const cc = ENERGY.cookingChance.valuesPercent;
+      P.great = lv7 >= 7 ? MAGICAL_FLAME_GREAT_LV7 : (cc[Math.min(lv7, cc.length) - 1] / 100) * 0.5;
       break;
     }
     case "ingGet": P.val = SE.ingGet.values[lv7 - 1]; break;
@@ -392,7 +439,7 @@ function prepCandidate(saved, set) {
     name: pokemon.name, label: saved.label, pokemon, level,
     base0, ownSpeed: cnt("おてスピM") * 0.14 + cnt("おてスピS") * 0.07, otebo: cnt("おてぼ") * 0.05,
     fr, bp, ingList, extraList, helpsUntilFull, skillRate, healMult, kind, val, heal2, bbOwn, bbOther, bbGreat, grp, approx, helps, helpsL, latiosName, extra, firstIng, great, boostType, boostRow, ingSel, skTab, capNight, perBerry,
-    category: pokemon.category, skillType: t, sl: Lraw, slEff: L,
+    category: pokemon.category, skillType: t, sl: Lraw, slEff: L, noCopy: NO_COPY_SKILLS.includes(t),
     dataMissing: pokemon.ingredientFindRate == null || pokemon.skillRate == null,
     plusMinus: PW.plusMinusGroup[LANG].includes(pokemon.name), isFav: m.isFav, isMain: m.isMain
   };
@@ -445,6 +492,14 @@ function applySkill(P, trig, i, T, C, st, set, X) {
       }
       break;
     }
+    case "nightmare": {   // ナイトメア：エナジー（フィールドボーナスあり）＋ チームのあくタイプ以外のげんきを12下げる
+      X.skillE += trig * P.val * (1 + set.field);
+      for (let r = 0; r < T.length; r++) { const j = T[r]; if (C[j].pokemon.type !== NIGHTMARE.immuneType) X.down[j] += trig * NIGHTMARE.genkiDown; }
+      break;
+    }
+    case "advance":   // マジカルフレイム：なべ容量アップ＋料理の大成功率アップ
+      if (st.meal >= 0) { X.accPot[st.meal] += trig * P.val; X.acc[st.meal] += trig * P.great; }
+      break;
     case "cc": if (st.meal >= 0) X.acc[st.meal] += trig * P.val; break;
     case "pot":
       if (st.meal >= 0) X.accPot[st.meal] += trig * P.val;
@@ -485,13 +540,13 @@ function simulate(sched, C, set, track) {
   const supply = new Float64Array(KN);
   const onHours = new Float64Array(n), eSum = new Float64Array(n), helpsTot = new Float64Array(n);
   const nightHelps = new Float64Array(n), nightTrig = new Float64Array(n);
-  const add = new Float64Array(n);
+  const add = new Float64Array(n), down = new Float64Array(n);   // down=ナイトメアなどによるげんきの低下（回復の性格補正はかけない）
   let berryE = set.carryBoostE || 0;   // 三犬おてつだいブーストの持ち越し（月曜に加算）
   const extraH = new Float64Array(n);
   const by = track ? Array.from({ length: n }, () => new Float64Array(KN)) : null;   // 個体ごとの食材獲得量（結果の集計表用）
   const snap = track ? new Float64Array(KN) : null;
   const stepSnap = new Float64Array(KN), supBy = new Float64Array(22 * KN);   // 食事ごとに、その食事の前に集まった食材
-  const X = { berryE: 0, skillE: 0, add, acc, accPot, supply, hasPM: 0, extraH };
+  const X = { berryE: 0, skillE: 0, add, down, acc, accPot, supply, hasPM: 0, extraH };
   acc[0] += set.carryCC || 0;                      // 月曜朝の大成功率アップの持ち越し
   const dayE = new Float64Array(7); let lastD = 0, lastE = 0;   // 曜日ごとのきのみ・スキルのエナジー
   for (const st of STEP_LIST) {
@@ -509,7 +564,7 @@ function simulate(sched, C, set, track) {
     let tb = 0, hasPM = 0;
     for (let q = 0; q < T.length; q++) { tb += C[T[q]].otebo; if (C[T[q]].plusMinus) hasPM++; }
     X.hasPM = hasPM;
-    for (let q = 0; q < T.length; q++) add[T[q]] = 0;
+    for (let q = 0; q < T.length; q++) { add[T[q]] = 0; down[T[q]] = 0; }
     if (st.cookK >= 0 && set.cookHeal > 0) for (let q = 0; q < T.length; q++) add[T[q]] += set.cookHeal;
     for (let q = 0; q < T.length; q++) {
       const i = T[q], c = C[i];
@@ -538,11 +593,11 @@ function simulate(sched, C, set, track) {
         if (c.kind === "copy") {
           // バリヤード・メタモン：チームの他のポケモンからランダムに1体のスキルをコピー（期待値）。
           // 効果はコピー役自身のスキルレベルで計算。計算に含まれないスキルやコピー系の仲間は効果なし
-          if (T.length > 1) {
-            const w = trig / (T.length - 1);
-            for (let r = 0; r < T.length; r++) {
-              const j = T[r];
-              if (j === i) continue;
+          // コピーできないスキル（ナイトメア・いやしのはどう・りゅうせいぐん・サイコブレイク）の持ち主は、コピー対象から外す
+          const el = T.filter(j => j !== i && !C[j].noCopy);
+          if (el.length) {
+            const w = trig / el.length;
+            for (const j of el) {
               const tab = C[j].skTab;
               if (tab) applySkill(tab[c.slEff], w, i, T, C, st, set, X);
             }
@@ -566,7 +621,7 @@ function simulate(sched, C, set, track) {
     }
     for (let q = 0; q < T.length; q++) {
       const i = T[q];
-      e[i] = Math.min(150, Math.max(0, e[i] - 6 * st.dt + add[i] * C[i].healMult));   // 回復量には、性格の倍率がかかる
+      e[i] = Math.min(150, Math.max(0, e[i] - 6 * st.dt + add[i] * C[i].healMult - down[i]));   // 回復量には、性格の倍率がかかる
     }
     // 最後の食事（日曜の夜）のあとに集めた食材は、料理に使えないので数えない
     if (st.meal < 0) { for (let k = 0; k < KN; k++) supply[k] = stepSnap[k]; }
@@ -1143,7 +1198,7 @@ function createSearch(C, set, R, opts) {
   const n = C.length, size = Math.max(1, Math.min(set.teamSize || TEAM_SIZE, n)), rnd = makeRng(opts.seed || 20261110);
   const idx = Array.from({ length: n }, (_, i) => i);
   for (let i = idx.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [idx[i], idx[j]] = [idx[j], idx[i]]; }
-  const init = opts.init ? opts.init.slice() : idx.slice(0, size);
+  const init = opts.init ? opts.init.slice() : makeValidTeam(idx, C, size);
   let cur = Array.from({ length: 21 }, () => init.slice());
   let curEv = evaluatePlan(cur, C, set, R);
   const lateFrac = opts.lateFrac || 0;
@@ -1175,7 +1230,8 @@ function createSearch(C, set, R, opts) {
       }
       const prog = this.iter / Math.max(1, total);
       const T = Math.max(1e-9, this.curEv.total * (0.02 * Math.pow(0.02, prog)));
-      const cand = proposeMove(this.cur, n, size, rnd, this.phase === 1);
+      let cand = proposeMove(this.cur, n, size, rnd, this.phase === 1);
+      if (cand && !schedOk(cand, C)) cand = null;   // 伝説・幻ポケモンの同時編成は不可
       this.iter++;
       if (cand) {
         const ev = this.lite ? evaluateLite(cand, C, set, R) : evaluatePlan(cand, C, set, R); this.evals++;
@@ -1230,23 +1286,33 @@ function optsPattern() {
   return PATTERNS.map(p => `<option value="${p}">${p}</option>`).join("");
 }
 
-// ミュウだけは、食材（3枠）とメインスキルを選べる。選べる内容はpokemon_data.jsonのミュウの項目（mewIngredients・mewSkills）から読む
+// ミュウ・ダークライのように、食材（3枠）を選べるポケモン（pokemon_data.json に mewIngredients がある）。メインスキルも選べるのはミュウだけ（mewSkills がある）
 const MEW_NAMES = ["ミュウ"];
-function mewEntry() { return pokemonDB.find(p => MEW_NAMES.includes(p.name)) || null; }
-function optsMewSkill() {
-  const m = mewEntry();
-  const types = m && m.mewSkills ? Object.keys(m.mewSkills) : [...new Set(pokemonDB.map(p => p.skillType).filter(Boolean))].sort();
-  return `<option value="">（データのスキルのまま）</option>` + types.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join("");
+function pickerEntry(name) { return pokemonDB.find(p => p.name === name && (p.mewIngredients || p.mewSkills)) || null; }
+function optsMewSkill(name) {
+  const m = pickerEntry(name);
+  const head = `<option value="">（データのスキルのまま）</option>`;
+  return m && m.mewSkills ? head + Object.keys(m.mewSkills).map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join("") : head;
 }
-function optsMewIng(i) {
-  const m = mewEntry();
+function optsMewIng(i, name) {
+  const m = pickerEntry(name);
   const pool = m && m.mewIngredients ? m.mewIngredients[i] : null;
   if (!pool) return `<option value="">（データのまま）</option>`;
   return `<option value="">（選ばない）</option>` + Object.entries(pool).map(([n, c]) => `<option value="${esc(n)}">${esc(n)} ×${c}</option>`).join("");
 }
 function onPokemonChange(pre) {
   const name = document.getElementById(`${pre}_p`)?.value;
-  document.getElementById(`${pre}_skwrap`)?.classList.toggle("pks-hidden", !MEW_NAMES.includes(name));
+  const m = pickerEntry(name);
+  const wrap = document.getElementById(`${pre}_skwrap`);
+  if (wrap) {
+    wrap.classList.toggle("pks-hidden", !m);
+    document.getElementById(`${pre}_skrow`)?.classList.toggle("pks-hidden", !(m && m.mewSkills));
+    if (m && wrap.dataset.owner !== name) {   // ポケモンが変わったら、選べる食材・スキルの一覧を入れ替える
+      wrap.dataset.owner = name;
+      const sk = document.getElementById(`${pre}_sk`); if (sk) sk.innerHTML = optsMewSkill(name);
+      [0, 1, 2].forEach(i => { const el = document.getElementById(`${pre}_mi${i}`); if (el) el.innerHTML = optsMewIng(i, name); });
+    }
+  }
   PKS.refreshPatternSelect(pre, pokemonDB);   // 食材Cがないポケモンは、食材配列に aac・abc を出さない
 }
 
@@ -1279,12 +1345,14 @@ function pokemonFormHTML(pre, category) {
       <div class="field"></div>
     </div>
     <div class="field pks-hidden" id="${pre}_skwrap">
-      <label>ミュウ：メインスキル</label>
-      <div class="pks-sw"><select id="${pre}_sk">${optsMewSkill()}</select></div>
-      <label style="margin-top:8px;">ミュウ：食材（1枠目 / 2枠目 / 3枠目）</label>
-      <div class="pks-sw" style="margin-bottom:5px;"><select id="${pre}_mi0">${optsMewIng(0)}</select></div>
-      <div class="pks-sw" style="margin-bottom:5px;"><select id="${pre}_mi1">${optsMewIng(1)}</select></div>
-      <div class="pks-sw"><select id="${pre}_mi2">${optsMewIng(2)}</select></div>
+      <div id="${pre}_skrow">
+        <label>メインスキル（ミュウ）</label>
+        <div class="pks-sw"><select id="${pre}_sk">${optsMewSkill("")}</select></div>
+      </div>
+      <label style="margin-top:8px;">食材を選ぶ（1枠目 / 2枠目 / 3枠目）</label>
+      <div class="pks-sw" style="margin-bottom:5px;"><select id="${pre}_mi0">${optsMewIng(0, "")}</select></div>
+      <div class="pks-sw" style="margin-bottom:5px;"><select id="${pre}_mi1">${optsMewIng(1, "")}</select></div>
+      <div class="pks-sw"><select id="${pre}_mi2">${optsMewIng(2, "")}</select></div>
     </div>
     <button class="pks-accordion-btn" type="button" onclick="toggleAccordion('${pre}_detail')">
       <span>性格・サブスキルを設定</span><span id="${pre}_detail_arrow">▼</span>
@@ -1423,8 +1491,8 @@ function saveCurrentPokemon(pre) {
   sl = Math.min(7, Math.max(1, sl));
   const entry = {
     p, lv, sl,
-    ...(MEW_NAMES.includes(p) && g("sk") ? { sk: g("sk") } : {}),
-    ...(MEW_NAMES.includes(p) && [g("mi0"), g("mi1"), g("mi2")].some(Boolean) ? { mi: [g("mi0") || "", g("mi1") || "", g("mi2") || ""] } : {}),
+    ...(pickerEntry(p) && pickerEntry(p).mewSkills && g("sk") ? { sk: g("sk") } : {}),
+    ...(pickerEntry(p) && [g("mi0"), g("mi1"), g("mi2")].some(Boolean) ? { mi: [g("mi0") || "", g("mi1") || "", g("mi2") || ""] } : {}),
     pat: PKS.coercePattern(pokemonDB.find(x => x.name === p), g("pat") || "aab"),   // 食材Cがないポケモンは、aac・abc では保存しない
     nu: g("nu") || "other",
     nd: g("nd") || "other",
@@ -2588,6 +2656,8 @@ function roleTags(c) {
   if (c.kind === "heal2") t.push("2匹回復＋おてつだい完了");
   if (c.kind === "cheer") t.push("味方回復");
   if (c.kind === "cc") t.push("料理チャンス");
+  if (c.kind === "nightmare") t.push("ナイトメア（エナジー＋あく以外のげんき−12）");
+  if (c.kind === "advance") t.push("鍋容量アップ＋大成功率");
   if (c.kind === "pot") t.push("鍋容量アップ");
   if (c.kind === "ingsel") t.push("食材セレクト");
   if (c.kind === "eS" || c.kind === "eM" || c.kind === "eSR") t.push("エナジーチャージ");
@@ -2736,6 +2806,8 @@ function renderOptResult(search, C, set, R, warnings) {
     "睡眠中にストックできるスキル発動は、スキルとくい・オールが最大2回、それ以外は最大1回として計算しています（睡眠中もタップする設定のときは制限しません）",
     "編成の探索は、前半は食材が集まる時間を考えない近似、後半は時間を簡易的に考えた評価で行い、上位の候補と最終案を厳しい評価で比べ直しています。そのため、編成は最適とは限りません",
     "食材ゲットSなどランダムな食材は期待値のため、実際の獲得数とはずれることがあります",
+    "伝説・幻ポケモン（エンテイ・ライコウ・スイクン・ダークライ・クレセリア・ミュウ・ミュウツー・ラティアス・ラティオス）は、同時に編成できません。ただし、ラティアスとラティオスの2体だけは同時に編成できます",
+    "ナイトメア（ダークライ）は、エナジー（エナジーチャージMの派生。フィールドボーナスあり）を得ると同時に、チームのあくタイプ以外のげんきを12下げます。マジカルフレイム（ムウマージ）は、なべ容量アップ（料理パワーアップSと同じ値）と、料理の大成功率アップ（Lv7で+5%、それ以外のレベルは料理チャンスSの半分として推定）の効果です。バリヤード・メタモンは、ナイトメア・いやしのはどう・りゅうせいぐん・サイコブレイクをコピーできません",
     "結果は目安です。実際のゲームとは差が出る場合があります",
     "計算バージョン：" + OPT_VERSION
   ];
@@ -2789,7 +2861,7 @@ function* refineGen(search, C, set, R) {
       for (let y = 0; y < n; y++) {
         if (y === x) continue;
         const sc = swapAll(cur, x, y, filler);
-        if (sameSched(sc, cur)) continue;
+        if (sameSched(sc, cur) || !schedOk(sc, C)) continue;
         cheap.push({ sc, t: evaluatePlan(sc, C, set, R).total });
         if (cheap.length % 4 === 0) yield (round + (u / used.length) * 0.5) / 3;
       }
@@ -2822,7 +2894,7 @@ function* refineGen(search, C, set, R) {
 // ④最後に、厳しい評価で、1体ずつ入れ替えを試す（仕上げ）
 // 主要な役：好物のきのみ・食材とくい・料理チャンス・げんき回復（オール／みかづきのいのり）
 function isCoreRole(c, set) {
-  return (c.category === "きのみ" && c.isFav) || c.category === "食材" || c.kind === "cc" || c.kind === "all" || (c.kind === "bbGroup" && c.val > 0);
+  return (c.category === "きのみ" && c.isFav) || c.category === "食材" || c.kind === "cc" || c.kind === "advance" || c.kind === "all" || (c.kind === "bbGroup" && c.val > 0);
 }
 function* fullGen(C, set, R, effort, out) {
   const nAll = C.length, size = Math.max(1, Math.min(set.teamSize || TEAM_SIZE, nAll));
@@ -2832,7 +2904,7 @@ function* fullGen(C, set, R, effort, out) {
   out.coreCount = 0;
   if (set.scope !== "all") {
     const core = base.filter(i => isCoreRole(C[i], set));
-    if (core.length >= size && core.length < nAll) { base = core; out.coreCount = core.length; }
+    if (core.length >= size && core.length < nAll && maxValidTeamSize(core.map(i => C[i]), size) >= size) { base = core; out.coreCount = core.length; }
   }
   const n = base.length;
   const rnd = makeRng(20261110);
@@ -2848,12 +2920,13 @@ function* fullGen(C, set, R, effort, out) {
     for (let r = 0; r < restarts; r++) {
       const idx = base.slice();
       for (let i = idx.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [idx[i], idx[j]] = [idx[j], idx[i]]; }
-      let t = idx.slice(0, size), v = evalTeam(t);
+      let t = makeValidTeam(idx, C, size), v = evalTeam(t);
       for (let pass = 0; pass < 15; pass++) {
         let bv = v, bm = null;
         for (let pos = 0; pos < size; pos++) for (const y of base) {
           if (t.includes(y)) continue;
           const t2 = t.slice(); t2[pos] = y;
+          if (!teamOk(t2, C)) continue;
           const v2 = evalTeam(t2); evals++;
           if (v2 > bv * (1 + 1e-9)) { bv = v2; bm = [pos, y]; }
           if (evals % 3 === 0) yield { p: Math.min(0.3, 0.3 * evals / est), msg: out.coreCount ? "主要な役の候補で、固定の5体を探しています…" : "固定の5体を探しています…" };
@@ -2870,6 +2943,7 @@ function* fullGen(C, set, R, effort, out) {
     for (let pos = 0; pos < size; pos++) for (let y = 0; y < nAll; y++) {
       if (team.includes(y)) continue;
       const t2 = team.slice(); t2[pos] = y;
+      if (!teamOk(t2, C)) continue;
       const v2 = evalTeam(t2); evals++;
       if (v2 > scoreY[y]) scoreY[y] = v2;
       if (evals % 3 === 0) yield { p: Math.min(0.38, 0.3 + 0.08 * Math.min(1, evals / (evals + 1))), msg: "有力な候補を選んでいます…" };
@@ -2948,6 +3022,9 @@ function runOptimizer() {
   const C = saved.map(s => prepCandidate(s, set)).filter(Boolean);
   if (!C.length) { setOptMsg("候補のポケモンがデータにありません", false); return; }
   if (C.length < set.teamSize) warnings.push(`候補が${C.length}体のため、${C.length}体で編成します（${set.teamSize}体以上を登録すると提案の幅が広がります）`);
+  { const eff = maxValidTeamSize(C, set.teamSize);
+    if (eff < Math.min(set.teamSize, C.length)) warnings.push(`伝説・幻ポケモンは同時に編成できないため（ラティアスとラティオスの2体だけは可）、${eff}体で編成します。伝説・幻でないポケモンを増やすと、5体で提案できます`);
+    set.teamSize = eff; }
   const missing = C.filter(c => c.dataMissing).map(c => c.label);
   if (missing.length) warnings.push("食材確率またはスキル確率のデータが未登録のため、0として計算しています：" + missing.join("、"));
   const unsupported = C.filter(c => !c.kind && c.skillType).map(c => `${c.label}（${c.skillType}）`);
