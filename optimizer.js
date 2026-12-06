@@ -17,9 +17,9 @@ const SLOT_CONFIG = [
 
 
 const TEAM_SIZE = 5;               // 編成枠は5固定
-const OPT_VERSION = "v7.11 備蓄の計算で、シミュレーションする料理ジャンルを選べるように（2026-12-05）";   // アップロードの確認用。コードを更新するたびに書き換える
+const OPT_VERSION = "v7.12 料理優先モードの対象を、食材数95個以上に変更（2026-12-05）";   // アップロードの確認用。コードを更新するたびに書き換える
 // 料理優先モード：食材数がこの数以上の料理を作れた食事に、ボーナス点を足して探索する（ボーナスは探索用の点で、表示するエナジーには入れない）
-const PRIO_MIN_COUNT = 100;
+const PRIO_MIN_COUNT = 95;
 const PRIO_BONUS = 1e6;
 function prioBonus(set, r) { return set.priority === "cook" && r.count >= PRIO_MIN_COUNT ? PRIO_BONUS : 0; }
 
