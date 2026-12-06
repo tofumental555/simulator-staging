@@ -449,6 +449,11 @@
       <div style="font-size:11px;color:var(--pks-text-dim);margin-top:2px;">OFFだと、睡眠中に所持数が満タンになると食材を取れず、スキル発動も1晩に1〜2回まで</div></div>
     <div class="pks-toggle-wrap" onclick="toggleSleepTap()" id="sleepTapToggleWrap"><div class="pks-toggle"></div></div>
   </div>
+  <div style="display:flex;align-items:center;justify-content:space-between;margin-top:14px;">
+    <div><div style="font-size:13px;font-weight:700;color:var(--pks-text);">睡眠による元気回復をなしにする</div>
+      <div style="font-size:11px;color:var(--pks-text-dim);margin-top:2px;">ゴプラの経験値移しなどで、睡眠による回復が0になる運用向け。ONだと、起床時の回復は、睡眠チームのポケモンもボックスと同じ+5（上限100）だけになります</div></div>
+    <div class="pks-toggle-wrap" onclick="toggleNoSleepHeal()" id="noSleepHealToggleWrap"><div class="pks-toggle"></div></div>
+  </div>
 </div>
 
 <div class="pks-panel">
@@ -651,7 +656,7 @@
 <div class="pks-panel" style="font-size:12px;color:var(--pks-text-dim);line-height:1.85;">
   <div style="font-size:12.5px;font-weight:800;color:var(--pks-star-soft);margin-bottom:8px;">📋 このツールの考え方</div>
   ・ 1週間（月曜はじまり）を、朝〜昼・昼〜夜・睡眠中の3つの時間帯に分け、時間帯ごとに編成を入れ替えられるものとして、エナジーが最大になる編成を探します<br>
-  ・ げんきは、チームにいる間10分ごとに1減ります（ボックスでは減りません）。起床時に回復するのは、睡眠中にチームにいたポケモンだけです（睡眠スコア100）<br>
+  ・ げんきは、チームにいる間10分ごとに1減ります（ボックスでは減りません）。起床時に回復するのは、睡眠中にチームにいたポケモンだけです（睡眠スコア100）。「睡眠による元気回復をなしにする」をONにすると、この回復の代わりに、睡眠チームのポケモンもボックスと同じ+5だけ回復します（上限100）。ボックスにいるポケモンは、起床時に+5（上限100・性格のげんき回復量の倍率あり）回復します<br>
   ・ げんきの帯でお手伝い時間が変わります（150〜81：×0.45／80〜61：×0.52／60〜41：×0.58／40〜1：×0.66／0：×1.0）。げんきチャージ・げんきオール・げんきエールで回復し、上限は150です<br>
   ・ 性格の補正：おてスピ↑＝お手伝い時間×0.9／↓＝×1.075、食材確率↑×1.2／↓×0.8、スキル確率↑×1.2／↓×0.8、げんき回復量↑×1.2／↓×0.88（睡眠・スキルによる回復量にかかります）<br>
   ・ スキル確率には「天井」があります。一定回数のお手伝いでスキルが出ないと、次のお手伝いで必ず発動します（上限：スキルとくい・オールは 142000÷元のお手伝い時間（秒）回、それ以外は78回）。計算では、天井を考慮した実質の発動率を使います<br>
@@ -675,11 +680,11 @@
 
 </div>
 
-<p class="pks-footnote">豆腐メンタルパパのポケモンスリープ攻略ツール<br><span id="verStamp">ver. 2026-12-03 エナジー最適化ツール v7.6</span></p>
+<p class="pks-footnote">豆腐メンタルパパのポケモンスリープ攻略ツール<br><span id="verStamp">ver. 2026-12-03 エナジー最適化ツール v7.9</span></p>
 </div>
 
 <script src="calc.js?v=7.0"></script>
-<script src="optimizer.js?v=7.6"></script>
+<script src="optimizer.js?v=7.9"></script>
 
 </body>
 </html>
