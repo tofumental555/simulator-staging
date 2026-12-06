@@ -17,7 +17,7 @@ const SLOT_CONFIG = [
 
 
 const TEAM_SIZE = 5;               // 編成枠は5固定
-const OPT_VERSION = "v7.5 JSONを同じ場所から読むように変更／v7.4 ダークライ（ナイトメア）・ムウマージ（マジカルフレイム）の追加、伝説・幻の同時編成不可、コピー不可スキル（2026-12-05）";   // アップロードの確認用。コードを更新するたびに書き換える
+const OPT_VERSION = "v7.6 3ジャンル対応の備蓄（最悪ケース重視）を追加／v7.5 JSONを同じ場所から読むように変更／v7.4 ダークライ（ナイトメア）・ムウマージ（マジカルフレイム）の追加、伝説・幻の同時編成不可、コピー不可スキル（2026-12-05）";   // アップロードの確認用。コードを更新するたびに書き換える
 // 料理優先モード：食材数がこの数以上の料理を作れた食事に、ボーナス点を足して探索する（ボーナスは探索用の点で、表示するエナジーには入れない）
 const PRIO_MIN_COUNT = 100;
 const PRIO_BONUS = 1e6;
@@ -2722,7 +2722,7 @@ function ingTableHtml(search, C, set, dish, plan) {
   return h;
 }
 
-function renderOptResult(search, C, set, R, warnings) {
+function renderOptResult(search, C, set, R, warnings, compact) {   // compact=true：画面に出さず、{html,total}を返す（実績の入力欄・共通の注意書きは省く）
   const host = document.getElementById("optResult");
   const best = search.bestEv, base0 = search.baseline || search.bestEv;
   // 食材が集まる時間を考えて、「その食事の時点までに集まった食材（＋備蓄）」だけで作れる献立にする
@@ -2746,7 +2746,7 @@ function renderOptResult(search, C, set, R, warnings) {
     <div class="pks-pb-row"><span class="pks-pb-ing">追加食材（なべの余り枠）</span><span class="pks-pb-val">${fmtE(dish.extraVal || 0)}</span></div>`;
 
   const dayTot = DAY_NAMES.map((_, d) => sim.dayE[d] + dish.mealE[3 * d] + dish.mealE[3 * d + 1] + dish.mealE[3 * d + 2]);
-  html += dailyHtml(dayTot, dish.P, dish.R);
+  if (!compact) html += dailyHtml(dayTot, dish.P, dish.R);
   html += `<div class="pks-result-section-title">曜日ごとの編成と献立（${set.teamSize}枠・同じ時間帯のポケモンは同時に編成）</div>
     <p class="pks-note" style="margin:0 0 4px;">各ごはんは、その時点までに集まった食材（と週末備蓄）だけで作れます。ごはんの下の編成が集めた食材は、次のごはん以降に使います。</p>
     ${scheduleHtml(search.best, C, dish.P, dish.R)}`;
@@ -2816,8 +2816,9 @@ function renderOptResult(search, C, set, R, warnings) {
     const bigN = dish.P.filter(j => j >= 0 && dish.R[j].count >= PRIO_MIN_COUNT).length;
     notes.push(`料理優先モード：食材数${PRIO_MIN_COUNT}個以上の料理を、21食中${bigN}食で作る提案です。探索では、この食数にボーナス点を付けて最大にしたうえで、エナジーが最大になる編成を選んでいます。表示しているエナジーにはボーナスを含めていません。エナジー最大モードより、週合計が下がることがあります`);
   }
-  const all = notes.concat(warnings);
+  const all = compact ? warnings : notes.concat(warnings);
   html += `<div class="pks-extra-item" style="margin-top:12px;">${all.map(n => "・" + esc(n)).join("<br>")}</div></div>`;
+  if (compact) return { html, total: bestTotal };
   host.innerHTML = html;
   saveResult(html); syncActuals();
   host.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -2997,6 +2998,158 @@ function* bothGen(C, set, R, effort, out) {
   yield { p: 0.99, msg: "よいほうを選んでいます…" };
   Object.assign(out, w);
   out.done = true;
+}
+
+/* ===== v7.6 追加：3ジャンル対応の備蓄（最悪ケース重視）===== */
+// 料理のジャンルは次の週にならないと決まらないが、備蓄は前の週末に用意する。
+// ①ジャンルごとに、そのジャンル専用の最適化（編成・備蓄）を行う
+// ②備蓄の候補（各ジャンルの専用備蓄・その平均）から出発し、食材を1〜8個ずつ付け替えながら、
+//   「3ジャンルの週間エナジーのうち、一番低いもの」が最大になる備蓄を探す（同点なら、3つの合計が大きいほう）
+// ③各ジャンルの編成は①のもの（そのジャンル専用の備蓄で探した編成）を使い、共通の備蓄で評価し直す
+const STOCK_GENRES = [["カレー", "カレー・シチュー"], ["サラダ", "サラダ"], ["デザート", "デザート・ドリンク"]];
+// 編成を固定して、備蓄なしの下準備をしておく（備蓄は、各食事の時点までに集まった食材の累計に足すだけなので、あとで差し替えられる）
+function stockEvalPrep(sched, C, setG, Rg) {
+  const base = Object.assign({}, setG, { stockVec: null, stockN: 0, stockManual: true });
+  const sim = simulate(sched, C, base, false);
+  const gs = expectedGreatSuccess(sim.acc);
+  const caps = mealCapacities(sim.accPot, base);
+  const T = buildTimeline(sim, gs, caps, base, Rg);
+  T.stockN = 0;
+  return { sim, T, cum0: Float64Array.from(T.cumSup), warm: null };
+}
+// 備蓄Sを使ったときの週間エナジー（軽量な評価）
+function stockEval(prep, S) {
+  const T = prep.T;
+  for (let m = 0; m < 21; m++) for (let k = 0; k < KN; k++) T.cumSup[m * KN + k] = prep.cum0[m * KN + k] + S[k];
+  LITE_WARM = prep.warm;
+  const P = litePlan(T);
+  prep.warm = LITE_WARM;
+  const r = tlEval(P, T);
+  return prep.sim.berryE + prep.sim.skillE + r.energy + r.extraVal;
+}
+function* stockGen(C, set, effort, out) {
+  const gsList = [];
+  for (let gi = 0; gi < 3; gi++) {
+    const [g, gname] = STOCK_GENRES[gi];
+    const setG = Object.assign({}, set, { genre: g });
+    const Rg = RECIPES.filter(r => r.genre === g);
+    const search = { done: false };
+    const gen = (set.scope === "both" ? bothGen : fullGen)(C, setG, Rg, effort, search);
+    for (let r = gen.next(); !r.done; r = gen.next()) yield { p: (gi + r.value.p) / 3 * 0.7, msg: `（${gname}・${gi + 1}/3）` + r.value.msg };
+    yield { p: (gi + 1) / 3 * 0.7, msg: `（${gname}）専用の備蓄を計算しています…` };
+    const tl = timelinePlan(search.best, C, setG, Rg, search.bestEv, 3000);
+    gsList.push({ g, gname, setG, Rg, search, own: tl.sim.berryE + tl.sim.skillE + tl.dish.value, ownStock: tl.dish.stock, prep: stockEvalPrep(search.best, C, setG, Rg) });
+  }
+  const evalAll = S => { const v = gsList.map(x => stockEval(x.prep, S)); return { v, min: Math.min(...v), sum: v.reduce((a, b) => a + b, 0) }; };
+  const better = (a, b) => a.min > b.min * (1 + 1e-9) || (a.min >= b.min * (1 - 1e-9) && a.sum > b.sum * (1 + 1e-9));
+  const cands = gsList.map(x => roundToSum(x.ownStock));
+  cands.push(roundToSum(Array.from({ length: KN }, (_, k) => gsList.reduce((a, x) => a + x.ownStock[k], 0) / 3)));
+  let S = null, best = null;
+  for (const c of cands) { const e = evalAll(c); if (!best || better(e, best)) { best = e; S = c.slice(); } yield { p: 0.72, msg: "備蓄の候補を比べています…" }; }
+  const rnd = makeRng(20261205);
+  const iters = Math.max(60, Math.round(500 * effort));
+  for (let it = 0; it < iters; it++) {
+    const have = []; for (let k = 0; k < KN; k++) if (S[k] > 0) have.push(k);
+    if (!have.length) break;
+    const a = have[Math.floor(rnd() * have.length)], b = Math.floor(rnd() * KN);
+    if (a === b) continue;
+    const amt = Math.min(S[a], [1, 2, 4, 8][Math.floor(rnd() * 4)]);
+    const S2 = S.slice(); S2[a] -= amt; S2[b] += amt;
+    const e = evalAll(S2);
+    if (better(e, best)) { best = e; S = S2; }
+    if (it % 2 === 0) yield { p: 0.72 + 0.28 * it / iters, msg: `備蓄の組み合わせを探しています…（最悪ケース ${fmtE(best.min)}）` };
+  }
+  out.gs = gsList; out.S = S; out.done = true;
+}
+function renderStockResult(out, C, set, warnings) {
+  const host = document.getElementById("optResult");
+  const S = out.S, sum = S.reduce((a, b) => a + b, 0);
+  let secs = "";
+  const rows = [];
+  for (const x of out.gs) {
+    const setM = Object.assign({}, x.setG, { stockManual: true, stockVec: S.slice(), stockN: 0, stockTotal: sum });
+    const ev = evaluatePlan(x.search.best, C, setM, x.Rg);
+    const sr = { best: x.search.best, bestEv: ev, baseline: x.search.baseline, baselineSched: x.search.baselineSched };
+    const r = renderOptResult(sr, C, setM, x.Rg, [], true);
+    rows.push({ gname: x.gname, total: r.total, own: x.own });
+    secs += `<div class="pks-result-section-title" style="font-size:14px;color:var(--pks-star-soft);margin-top:18px;">━━ ${esc(x.gname)}になった週の提案 ━━</div>` + r.html;
+  }
+  const worst = rows.reduce((a, r) => r.total < a.total ? r : a, rows[0]);
+  const stockList = S.map((v, k) => [v, k]).filter(x => x[0] > 0).sort((a, b) => b[0] - a[0]).map(x => `${esc(ING_NAMES[x[1]])} ${x[0]}個`).join("、");
+  const td = "padding:4px 6px;text-align:right;color:var(--pks-text);border-bottom:1px solid rgba(169,142,232,0.12);white-space:nowrap;";
+  const th = "padding:4px 6px;text-align:right;color:var(--pks-text-dim);border-bottom:1px solid var(--pks-border);white-space:nowrap;";
+  let html = `<div class="pks-panel"><div class="pks-panel-title">📦 3ジャンル対応の備蓄（最悪ケース重視）</div>
+    <div class="pks-surplus"><div class="pks-surplus-label">どのジャンルになっても確保できる週間エナジー（最悪ケース・目安）</div>
+      <div class="pks-surplus-val">${fmtE(worst.total)}</div>
+      <div class="pks-surplus-desc">一番低くなるのは「${esc(worst.gname)}」の週です</div></div>
+    <div class="pks-result-section-title">用意する備蓄（${sum}個）</div>
+    <div class="pks-extra-item">${stockList || "備蓄は使いません"}</div>
+    <div class="pks-result-section-title">ジャンル別の週間エナジー</div>
+    <div style="overflow-x:auto;"><table style="border-collapse:collapse;font-size:11px;min-width:100%;"><thead><tr><th style="${th}text-align:left;">ジャンル</th><th style="${th}">この備蓄の場合</th><th style="${th}">そのジャンル専用の備蓄なら</th><th style="${th}">差</th></tr></thead><tbody>
+    ${rows.map(r => `<tr><td style="${td}text-align:left;">${esc(r.gname)}</td><td style="${td}font-weight:700;">${fmtE(r.total)}</td><td style="${td}color:var(--pks-text-dim);">${fmtE(r.own)}</td><td style="${td}color:${r.total >= r.own ? "var(--pks-green)" : "var(--pks-text-dim)"};">${r.total - r.own >= 0 ? "+" : ""}${fmtE(r.total - r.own)}</td></tr>`).join("")}
+    </tbody></table></div>
+    <p class="pks-note" style="margin:8px 0 0;">料理のジャンルは次の週に決まる前提で、備蓄を3ジャンル共通にしたときの目安です。「そのジャンル専用の備蓄なら」は、ジャンルが先に分かっている場合の参考値で、差が小さいほど、共通の備蓄でも損が少ないことを表します。</p>
+    <p class="pks-note" style="margin:6px 0 0;">各ジャンルの編成は、そのジャンル専用の備蓄で探した編成を使い、共通の備蓄で評価し直しています（編成の再探索はしていません）。備蓄の組み合わせの探索は、軽量な評価で行い、下の各ジャンルの結果は、厳しい評価で計算し直した値です（そのため、わずかにずれます）。${warnings.length ? "<br>" + warnings.map(w => "・" + esc(w)).join("<br>") : ""}</p></div>`;
+  html += secs;
+  host.innerHTML = html;
+  saveResult(html);
+  host.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+function runStockOptimizer() {
+  if (optRunning) return;
+  setOptMsg("", true);
+  if (!ENERGY) { setOptMsg("energy_data.json を読み込めていません。ページを再読み込みしてください", false); return; }
+  const set = getSettings();
+  if (set.stockManual) { setOptMsg("①条件の「週末備蓄の入力方法」を「自動」にして、備蓄の総数を入れてください", false); return; }
+  if (set.stockTotal <= 0) { setOptMsg("①条件の「週末備蓄で用意できる食材の総数」を入れてください（0個では、備蓄を決められません）", false); return; }
+  if (set.stockTotal > STOCK_MAX) { setOptMsg(`週末備蓄の合計が${STOCK_MAX}個を超えています（${set.stockTotal}個）。①条件で減らしてください`, false); return; }
+  if (set.ex.mode !== "normal") {
+    if (new Set([set.ex.main, set.ex.sub1, set.ex.sub2]).size < 3) { setOptMsg("EXモードのメイン・サブのきのみは、3つとも違うタイプにしてください", false); return; }
+  }
+  const saved = getSelectedSaved();
+  if (!saved.length) { setOptMsg("候補にするポケモンを選んでください", false); return; }
+  const C = saved.map(s => prepCandidate(s, set)).filter(Boolean);
+  if (!C.length) { setOptMsg("候補のポケモンがデータにありません", false); return; }
+  const warnings = [];
+  if (C.length < set.teamSize) warnings.push(`候補が${C.length}体のため、${C.length}体で編成します`);
+  { const eff = maxValidTeamSize(C, set.teamSize);
+    if (eff < Math.min(set.teamSize, C.length)) warnings.push(`伝説・幻ポケモンは同時に編成できないため、${eff}体で編成します`);
+    set.teamSize = eff; }
+  const unsupported = C.filter(c => !c.kind && c.skillType).map(c => `${c.label}（${c.skillType}）`);
+  if (unsupported.length) warnings.push("スキル効果を反映していない候補（実際より弱く評価されます）：" + unsupported.join("、"));
+  if (set.stockMode === "recipe") warnings.push("「備蓄食材の使い方」が「作る料理のレシピ食材だけ」のときも、備蓄の探索では、すべての食材を備蓄に入れられるものとして評価しています");
+  const effort = { fast: 0.4, normal: 1, deep: 3 }[document.getElementById("enEffort")?.value] || 1;
+  const out = {};
+  const gen = stockGen(C, set, effort, out);
+  optRunning = true;
+  const btns = ["btnRun", "btnRunStock"].map(id => document.getElementById(id)).filter(Boolean);
+  const bar = document.getElementById("optBar"), wrap = document.getElementById("optProgress");
+  btns.forEach(b => { b.disabled = true; }); wrap.classList.remove("pks-hidden"); bar.style.width = "0%";
+  document.getElementById("optResult").innerHTML = "";
+  let lastMsg = "";
+  const tick = () => {
+    const t0 = performance.now();
+    let fin = false;
+    try {
+      while (performance.now() - t0 < 30) {
+        const r = gen.next();
+        if (r.done) { fin = true; break; }
+        bar.style.width = Math.round(r.value.p * 100) + "%";
+        if (r.value.msg !== lastMsg) { lastMsg = r.value.msg; setOptMsg(r.value.msg, true); }
+      }
+    } catch (e) {
+      console.warn(e);
+      optRunning = false; btns.forEach(b => { b.disabled = false; }); wrap.classList.add("pks-hidden");
+      setOptMsg("最適化の途中でエラーが出ました", false);
+      return;
+    }
+    if (!fin) { setTimeout(tick, 0); return; }
+    setOptMsg("", true);
+    optRunning = false; btns.forEach(b => { b.disabled = false; }); wrap.classList.add("pks-hidden");
+    try { renderStockResult(out, C, set, warnings); }
+    catch (e) { console.warn(e); setOptMsg("結果の表示でエラーが出ました", false); }
+  };
+  setTimeout(tick, 20);
 }
 
 /* ===== 実行 ===== */
