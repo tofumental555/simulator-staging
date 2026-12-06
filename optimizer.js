@@ -17,7 +17,7 @@ const SLOT_CONFIG = [
 
 
 const TEAM_SIZE = 5;               // 編成枠は5固定
-const OPT_VERSION = "v7.6 3ジャンル対応の備蓄（最悪ケース重視）を追加／v7.5 JSONを同じ場所から読むように変更／v7.4 ダークライ（ナイトメア）・ムウマージ（マジカルフレイム）の追加、伝説・幻の同時編成不可、コピー不可スキル（2026-12-05）";   // アップロードの確認用。コードを更新するたびに書き換える
+const OPT_VERSION = "v7.9 ボックス内の起床時回復+5（上限100）を追加／v7.8 睡眠回復なしのとき起床時+5／v7.7 睡眠による元気回復なしのトグルを追加／v7.6 3ジャンル対応の備蓄（最悪ケース重視）を追加／v7.5 JSONを同じ場所から読むように変更／v7.4 ダークライ（ナイトメア）・ムウマージ（マジカルフレイム）の追加、伝説・幻の同時編成不可、コピー不可スキル（2026-12-05）";   // アップロードの確認用。コードを更新するたびに書き換える
 // 料理優先モード：食材数がこの数以上の料理を作れた食事に、ボーナス点を足して探索する（ボーナスは探索用の点で、表示するエナジーには入れない）
 const PRIO_MIN_COUNT = 100;
 const PRIO_BONUS = 1e6;
@@ -63,6 +63,7 @@ const DEFAULT_BB = {
 const GIFT_VALUES = [4, 6, 8, 10, 12, 15, 17];   // プレゼント（デリバード）Lv1〜7。Lv7は17個（2026-12-03に16→17へ修正）
 /* ===== v7.4 追加：ナイトメア（ダークライ）・マジカルフレイム（ムウマージ）・伝説/幻の同時編成ルール ===== */
 // ナイトメア：カビゴンのエナジーをN増やす（エナジーチャージMの派生）。同時に、チームのあくタイプ以外のポケモンのげんきが12下がる（スキルレベルによらず固定）
+const NO_SLEEP_WAKE_HEAL = 5;   // ボックスにいるときの起床時の回復量（睡眠による回復なしのときは、睡眠チームも同じ）
 const NIGHTMARE = { jp: "ナイトメア", energy: [2640, 3753, 5178, 7149, 9870, 13638, 18515], genkiDown: 12, immuneType: "あく" };
 // マジカルフレイム（料理アドバンスS）：なべ容量の拡張（料理パワーアップSと同じ値）＋料理の大成功率アップ（料理チャンスSの約半分。Lv7は+5%）
 const MAGICAL_FLAME_PREFIX = "マジカルフレイム";
@@ -557,7 +558,13 @@ function simulate(sched, C, set, track) {
       if (st.bi === 0 && st.d > 0) {
         // 起床時の回復：睡眠スコア100で+100（性格のげんき回復量の倍率がかかる）。上限は100
         const prev = sched[(st.d - 1) * 3 + 2];
-        for (let q = 0; q < prev.length; q++) { const pi = prev[q]; if (e[pi] < 100) e[pi] = Math.min(100, e[pi] + 100 * C[pi].healMult); }
+        // 起床時の回復。ボックスにいたポケモンは+5（性格のげんき回復量の倍率がかかる。上限100で、100以上なら変わらない）。
+        // 睡眠チームにいたポケモンは、睡眠スコア100で+100（上限100）。「睡眠による元気回復なし」のときは、ボックスと同じ+5になる
+        const inPrev = new Set(prev);
+        for (let pi = 0; pi < n; pi++) {
+          if (inPrev.has(pi) && !set.noSleepHeal) { if (e[pi] < 100) e[pi] = Math.min(100, e[pi] + 100 * C[pi].healMult); }
+          else if (e[pi] < 100) e[pi] = Math.min(100, e[pi] + NO_SLEEP_WAKE_HEAL * C[pi].healMult);
+        }
       }
       if (st.sleep) { nightHelps.fill(0); nightTrig.fill(0); }
     }
@@ -1934,6 +1941,7 @@ function initTabs() {
 let pokemonDB = [];
 let campTicket = false;
 let sleepTap = false;   // 睡眠中も毎分タップ（初期値OFF）
+let noSleepHeal = false;   // 睡眠による元気回復なし（初期値OFF＝睡眠で回復する）
 
 function toggleCamp() {
   campTicket = !campTicket;
@@ -1943,6 +1951,12 @@ function toggleCamp() {
 function toggleSleepTap() {
   sleepTap = !sleepTap;
   document.getElementById("sleepTapToggleWrap").classList.toggle("on", sleepTap);
+  saveCond();
+}
+
+function toggleNoSleepHeal() {
+  noSleepHeal = !noSleepHeal;
+  document.getElementById("noSleepHealToggleWrap")?.classList.toggle("on", noSleepHeal);
   saveCond();
 }
 
@@ -2132,7 +2146,7 @@ function saveCond() {
     const f = {};
     for (const id of COND_FIELDS) { const el = document.getElementById(id); if (el) f[id] = el.value; }
     const favs = [...document.querySelectorAll("#enFavs input:checked")].map(x => x.value);
-    localStorage.setItem(COND_KEY, JSON.stringify({ camp: campTicket, sleepTap, favs, f }));
+    localStorage.setItem(COND_KEY, JSON.stringify({ camp: campTicket, sleepTap, noSleepHeal, favs, f }));
   } catch (e) { /* 保存できなくても動作は続ける */ }
 }
 function loadCond() {
@@ -2141,6 +2155,7 @@ function loadCond() {
   if (o && typeof o === "object") {
     campTicket = !!o.camp;
     sleepTap = !!o.sleepTap;
+    noSleepHeal = !!o.noSleepHeal;
     for (const [id, v] of Object.entries(o.f || {})) {
       const el = document.getElementById(id);
       if (!el || !COND_FIELDS.includes(id)) continue;
@@ -2152,6 +2167,7 @@ function loadCond() {
   }
   document.getElementById("campToggleWrap")?.classList.toggle("on", campTicket);
   document.getElementById("sleepTapToggleWrap")?.classList.toggle("on", sleepTap);
+  document.getElementById("noSleepHealToggleWrap")?.classList.toggle("on", noSleepHeal);
   onModeChange();
   onStockInputChange();
   if (!condReady) {
@@ -2445,6 +2461,7 @@ function getSettings() {
   const exMode = (mode === "wakakusa" || mode === "cyan") ? mode : "normal";   // EXステージだけ、メイン・サブの設定が別になる
   const ex = { mode: exMode, main: val("enMain"), sub1: val("enSub1"), sub2: val("enSub2"), buff: val("enExBuff") || "berry" };
   return {
+    noSleepHeal,
     field: Math.max(0, num("enField", 0)) / 100,
     pot: Math.max(0, Math.floor(num("enPot", 15))),
     recipeLv: Math.min(70, Math.max(1, Math.round(num("enRecipeLv", 30)))),
@@ -2811,6 +2828,7 @@ function renderOptResult(search, C, set, R, warnings, compact) {   // compact=tr
     "結果は目安です。実際のゲームとは差が出る場合があります",
     "計算バージョン：" + OPT_VERSION
   ];
+  if (set.noSleepHeal) notes.unshift("「睡眠による元気回復なし」で計算しています。起床時の回復は、睡眠チームにいたポケモンもボックスと同じ+5（上限100）だけで、げんきチャージ・げんきオール・げんきエールなどのスキルと、料理のたびの回復だけが頼りです");
   if (set.ex.mode !== "normal") notes.push(`EXモード（${set.ex.mode === "cyan" ? "シアンの砂浜EX" : "ワカクサ本島EX"}）：メイン=${set.ex.main}、サブ=${set.ex.sub1}・${set.ex.sub2}。好物以外のポケモンはお手伝い時間が長くなります`);
   if (set.priority === "cook") {
     const bigN = dish.P.filter(j => j >= 0 && dish.R[j].count >= PRIO_MIN_COUNT).length;
