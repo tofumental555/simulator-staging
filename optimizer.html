@@ -642,8 +642,10 @@
       <option value="all">全候補から探す</option></select></div>
   </div>
   <button class="pks-btn-primary" id="btnRun" onclick="runOptimizer()">最適化する →</button>
-  <button class="pks-btn-secondary" id="btnRunStock" onclick="runStockOptimizer()">📦 備蓄を決める（3ジャンル対応・最悪ケース重視）→</button>
-  <p class="pks-note" style="margin:6px 0 0;">料理のジャンルが次の週に決まる場合に、カレー・サラダ・デザートのどれになっても、週間エナジーの一番低いケースが最大になる備蓄を探し、ジャンルごとの編成も出します。①条件の「週末備蓄の入力方法」は「自動」、備蓄の総数を入れておいてください。計算には、通常の約3倍の時間がかかります。</p>
+  <div class="field" style="margin-top:10px;margin-bottom:6px;"><label>備蓄の計算でシミュレーションする料理のジャンル（2つ以上）</label>
+    <div id="stockGenres" class="pks-favs" style="grid-template-columns:1fr;"></div></div>
+  <button class="pks-btn-secondary" id="btnRunStock" onclick="runStockOptimizer()" style="margin-top:0">📦 備蓄を決める（選んだジャンル対応・最悪ケース重視）→</button>
+  <p class="pks-note" style="margin:6px 0 0;">料理のジャンルが次の週に決まる場合に、上で選んだジャンルのどれになっても、週間エナジーの一番低いケースが最大になる備蓄を探し、ジャンルごとの編成も出します。①条件の「週末備蓄の入力方法」は「自動」、備蓄の総数を入れておいてください。計算には、選んだジャンルの数に応じた時間がかかります（3つで通常の約3倍）。</p>
   <div id="optProgress" class="pks-progress pks-hidden"><div id="optBar"></div></div>
   <div id="optMsg" class="pks-save-msg"></div>
 </div>
@@ -680,11 +682,11 @@
 
 </div>
 
-<p class="pks-footnote">豆腐メンタルパパのポケモンスリープ攻略ツール<br><span id="verStamp">ver. 2026-12-03 エナジー最適化ツール v7.9</span></p>
+<p class="pks-footnote">豆腐メンタルパパのポケモンスリープ攻略ツール<br><span id="verStamp">ver. 2026-12-03 エナジー最適化ツール v7.11</span></p>
 </div>
 
 <script src="calc.js?v=7.0"></script>
-<script src="optimizer.js?v=7.9"></script>
+<script src="optimizer.js?v=7.11"></script>
 
 </body>
 </html>
