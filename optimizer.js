@@ -17,7 +17,7 @@ const SLOT_CONFIG = [
 
 
 const TEAM_SIZE = 5;               // 編成枠は5固定
-const OPT_VERSION = "v7.9 ボックス内の起床時回復+5（上限100）を追加／v7.8 睡眠回復なしのとき起床時+5／v7.7 睡眠による元気回復なしのトグルを追加／v7.6 3ジャンル対応の備蓄（最悪ケース重視）を追加／v7.5 JSONを同じ場所から読むように変更／v7.4 ダークライ（ナイトメア）・ムウマージ（マジカルフレイム）の追加、伝説・幻の同時編成不可、コピー不可スキル（2026-12-05）";   // アップロードの確認用。コードを更新するたびに書き換える
+const OPT_VERSION = "v7.11 備蓄の計算で、シミュレーションする料理ジャンルを選べるように（2026-12-05）";   // アップロードの確認用。コードを更新するたびに書き換える
 // 料理優先モード：食材数がこの数以上の料理を作れた食事に、ボーナス点を足して探索する（ボーナスは探索用の点で、表示するエナジーには入れない）
 const PRIO_MIN_COUNT = 100;
 const PRIO_BONUS = 1e6;
@@ -2085,42 +2085,50 @@ function syncCooks() {
   const a = loadCooks(), gr = loadGreat();
   const big = new Set(RECIPES.filter(r => r.count >= PRIO_MIN_COUNT).map(r => r.jp));
   const labelOf = jp => { const r = RECIPES.find(x => x.jp === jp); return r ? r.label : jp; };
-  let made = 0, none = 0, unrec = 0, same = 0, great = 0, nBig = 0, remainN = 0;
-  const remain = new Map(), off = [];
-  document.querySelectorAll("#cookTbl select").forEach(sel => {
+  // 記録の反映（選べるジャンルを変えたあとでも、記録済みの料理は消さない）
+  const info = [...document.querySelectorAll("#cookTbl select")].map(sel => {
     const m = +sel.dataset.m, v = a[m] || "";
-    if (v && v !== "__none__" && ![...sel.options].some(o => o.value === v)) {   // 選べるジャンルを変えたあとでも、記録済みの料理は消さない
+    if (v && v !== "__none__" && ![...sel.options].some(o => o.value === v)) {
       const op = document.createElement("option"); op.value = v; op.textContent = labelOf(v); sel.appendChild(op);
     }
     sel.value = [...sel.options].some(o => o.value === v) ? v : "";
     const hint = sel.parentElement.querySelector(".cookHint");
-    const plan = hint ? hint.dataset.plan : "", planLabel = hint ? hint.dataset.planLabel : "";
     const cb = sel.parentElement.querySelector(".cookGreat");
     const cooked = sel.value !== "" && sel.value !== "__none__";
     if (cb) { cb.disabled = !cooked; cb.checked = cooked && !!gr[m]; }
-    const match = sel.value !== "" && (sel.value === "__none__" ? plan === "" : sel.value === plan);
-    const who = DAY_NAMES[Math.floor(m / 3)] + MEAL_NAMES[m % 3];
-    if (sel.value === "") {
-      unrec++;
-      if (plan) { remainN++; remain.set(planLabel, (remain.get(planLabel) || 0) + 1); }
-    } else if (cooked) {
-      made++;
-      if (big.has(sel.value)) nBig++;
-      if (cb && cb.checked) great++;
-      if (match) same++; else off.push(`${who}：${labelOf(sel.value)}（予定：${planLabel || "なし"}）`);
-    } else {
-      none++;
-      if (plan) off.push(`${who}：作らなかった（予定：${planLabel}）`);
-    }
-    if (hint) hint.style.color = match ? "var(--pks-green)" : "var(--pks-text-dim)";
+    return { sel, m, d: Math.floor(m / 3), hint, cb, cooked, plan: hint ? hint.dataset.plan : "", planLabel: hint ? hint.dataset.planLabel : "" };
   });
+  // その日に作る予定の料理（同じ日なら、予定と別の食事に作っても「予定どおり」とする）
+  const left = Array.from({ length: 7 }, () => new Map());
+  info.forEach(x => { if (x.plan) left[x.d].set(x.plan, (left[x.d].get(x.plan) || 0) + 1); });
+  const take = x => { const c = left[x.d].get(x.sel.value) || 0; if (c > 0) { left[x.d].set(x.sel.value, c - 1); return true; } return false; };
+  const matched = new Set();
+  info.forEach(x => { if (x.cooked && x.sel.value === x.plan && take(x)) matched.add(x.m); });                  // まず、予定の食事どおりのものを確定
+  info.forEach(x => { if (x.cooked && !matched.has(x.m) && take(x)) matched.add(x.m); });                    // 次に、同じ日の別の食事に作ったもの
+  info.forEach(x => { if (x.sel.value === "__none__" && x.plan === "") matched.add(x.m); });
+  let made = 0, none = 0, unrec = 0, same = 0, great = 0, nBig = 0, other = 0;
+  info.forEach(x => {
+    if (x.sel.value === "") unrec++;
+    else if (x.cooked) {
+      made++;
+      if (big.has(x.sel.value)) nBig++;
+      if (x.cb && x.cb.checked) great++;
+      if (matched.has(x.m)) same++; else other++;
+    } else { none++; if (!matched.has(x.m)) other++; }
+    if (x.hint) x.hint.style.color = matched.has(x.m) ? "var(--pks-green)" : "var(--pks-text-dim)";
+  });
+  // あと作る予定の料理：その日の予定のうち、まだ作っていないもの（記録のない食事の数まで）
+  const remain = new Map(); let remainN = 0;
+  for (let d = 0; d < 7; d++) {
+    let u = info.filter(x => x.d === d && x.sel.value === "").length;
+    for (const [jp, c] of left[d]) for (let q = 0; q < c && u > 0; q++, u--) { const lb = labelOf(jp); remain.set(lb, (remain.get(lb) || 0) + 1); remainN++; }
+  }
   const el = document.getElementById("cookSum");
   if (!el) return;
   const remainList = [...remain].sort((x, y) => y[1] - x[1]).map(([n, c]) => `・${esc(n)} ×${c}`).join("<br>");
-  el.innerHTML = `<div><b>作成済み ${made}/21食</b>（予定どおり ${same}食 ／ 予定と違う ${off.length}食）　作らなかった ${none}食 ／ 未記録 ${unrec}食</div>
+  el.innerHTML = `<div><b>作成済み ${made}/21食</b>（予定どおり ${same}食 ／ 予定と違う ${other}食）　作らなかった ${none}食 ／ 未記録 ${unrec}食</div>
     <div>大成功 ${great}/${made}食 ／ 食材数${PRIO_MIN_COUNT}個以上の料理 ${nBig}食</div>
-    <div style="margin-top:4px;"><b>あと作る予定の料理</b>（未記録の予定 ${remainN}食）<br>${remainList || "なし"}</div>
-    <div style="margin-top:4px;"><b>予定と違う記録</b><br>${off.length ? off.map(t => "・" + esc(t)).join("<br>") : "なし"}</div>`;
+    <div style="margin-top:4px;"><b>あと作る予定の料理</b>（${remainN}食）<br>${remainList || "なし"}</div>`;
 }
 
 /* ===== 最適化結果の保持 ===== */
@@ -3045,23 +3053,23 @@ function stockEval(prep, S) {
   const r = tlEval(P, T);
   return prep.sim.berryE + prep.sim.skillE + r.energy + r.extraVal;
 }
-function* stockGen(C, set, effort, out) {
-  const gsList = [];
-  for (let gi = 0; gi < 3; gi++) {
-    const [g, gname] = STOCK_GENRES[gi];
+function* stockGen(C, set, effort, out, genres) {   // genres=シミュレーションするジャンル（STOCK_GENRES の一部）
+  const gsList = [], ng = genres.length;
+  for (let gi = 0; gi < ng; gi++) {
+    const [g, gname] = genres[gi];
     const setG = Object.assign({}, set, { genre: g });
     const Rg = RECIPES.filter(r => r.genre === g);
     const search = { done: false };
     const gen = (set.scope === "both" ? bothGen : fullGen)(C, setG, Rg, effort, search);
-    for (let r = gen.next(); !r.done; r = gen.next()) yield { p: (gi + r.value.p) / 3 * 0.7, msg: `（${gname}・${gi + 1}/3）` + r.value.msg };
-    yield { p: (gi + 1) / 3 * 0.7, msg: `（${gname}）専用の備蓄を計算しています…` };
+    for (let r = gen.next(); !r.done; r = gen.next()) yield { p: (gi + r.value.p) / ng * 0.7, msg: `（${gname}・${gi + 1}/${ng}）` + r.value.msg };
+    yield { p: (gi + 1) / ng * 0.7, msg: `（${gname}）専用の備蓄を計算しています…` };
     const tl = timelinePlan(search.best, C, setG, Rg, search.bestEv, 3000);
     gsList.push({ g, gname, setG, Rg, search, own: tl.sim.berryE + tl.sim.skillE + tl.dish.value, ownStock: tl.dish.stock, prep: stockEvalPrep(search.best, C, setG, Rg) });
   }
   const evalAll = S => { const v = gsList.map(x => stockEval(x.prep, S)); return { v, min: Math.min(...v), sum: v.reduce((a, b) => a + b, 0) }; };
   const better = (a, b) => a.min > b.min * (1 + 1e-9) || (a.min >= b.min * (1 - 1e-9) && a.sum > b.sum * (1 + 1e-9));
   const cands = gsList.map(x => roundToSum(x.ownStock));
-  cands.push(roundToSum(Array.from({ length: KN }, (_, k) => gsList.reduce((a, x) => a + x.ownStock[k], 0) / 3)));
+  cands.push(roundToSum(Array.from({ length: KN }, (_, k) => gsList.reduce((a, x) => a + x.ownStock[k], 0) / ng)));
   let S = null, best = null;
   for (const c of cands) { const e = evalAll(c); if (!best || better(e, best)) { best = e; S = c.slice(); } yield { p: 0.72, msg: "備蓄の候補を比べています…" }; }
   const rnd = makeRng(20261205);
@@ -3096,8 +3104,8 @@ function renderStockResult(out, C, set, warnings) {
   const stockList = S.map((v, k) => [v, k]).filter(x => x[0] > 0).sort((a, b) => b[0] - a[0]).map(x => `${esc(ING_NAMES[x[1]])} ${x[0]}個`).join("、");
   const td = "padding:4px 6px;text-align:right;color:var(--pks-text);border-bottom:1px solid rgba(169,142,232,0.12);white-space:nowrap;";
   const th = "padding:4px 6px;text-align:right;color:var(--pks-text-dim);border-bottom:1px solid var(--pks-border);white-space:nowrap;";
-  let html = `<div class="pks-panel"><div class="pks-panel-title">📦 3ジャンル対応の備蓄（最悪ケース重視）</div>
-    <div class="pks-surplus"><div class="pks-surplus-label">どのジャンルになっても確保できる週間エナジー（最悪ケース・目安）</div>
+  let html = `<div class="pks-panel"><div class="pks-panel-title">📦 ${out.gs.length}ジャンル対応の備蓄（最悪ケース重視）</div>
+    <div class="pks-surplus"><div class="pks-surplus-label">選んだどのジャンルになっても確保できる週間エナジー（最悪ケース・目安）</div>
       <div class="pks-surplus-val">${fmtE(worst.total)}</div>
       <div class="pks-surplus-desc">一番低くなるのは「${esc(worst.gname)}」の週です</div></div>
     <div class="pks-result-section-title">用意する備蓄（${sum}個）</div>
@@ -3106,13 +3114,30 @@ function renderStockResult(out, C, set, warnings) {
     <div style="overflow-x:auto;"><table style="border-collapse:collapse;font-size:11px;min-width:100%;"><thead><tr><th style="${th}text-align:left;">ジャンル</th><th style="${th}">この備蓄の場合</th><th style="${th}">そのジャンル専用の備蓄なら</th><th style="${th}">差</th></tr></thead><tbody>
     ${rows.map(r => `<tr><td style="${td}text-align:left;">${esc(r.gname)}</td><td style="${td}font-weight:700;">${fmtE(r.total)}</td><td style="${td}color:var(--pks-text-dim);">${fmtE(r.own)}</td><td style="${td}color:${r.total >= r.own ? "var(--pks-green)" : "var(--pks-text-dim)"};">${r.total - r.own >= 0 ? "+" : ""}${fmtE(r.total - r.own)}</td></tr>`).join("")}
     </tbody></table></div>
-    <p class="pks-note" style="margin:8px 0 0;">料理のジャンルは次の週に決まる前提で、備蓄を3ジャンル共通にしたときの目安です。「そのジャンル専用の備蓄なら」は、ジャンルが先に分かっている場合の参考値で、差が小さいほど、共通の備蓄でも損が少ないことを表します。</p>
+    <p class="pks-note" style="margin:8px 0 0;">料理のジャンルは次の週に決まる前提で、備蓄を選んだジャンル（${out.gs.map(x => esc(x.gname)).join("・")}）で共通にしたときの目安です。「そのジャンル専用の備蓄なら」は、ジャンルが先に分かっている場合の参考値で、差が小さいほど、共通の備蓄でも損が少ないことを表します。</p>
     <p class="pks-note" style="margin:6px 0 0;">各ジャンルの編成は、そのジャンル専用の備蓄で探した編成を使い、共通の備蓄で評価し直しています（編成の再探索はしていません）。備蓄の組み合わせの探索は、軽量な評価で行い、下の各ジャンルの結果は、厳しい評価で計算し直した値です（そのため、わずかにずれます）。${warnings.length ? "<br>" + warnings.map(w => "・" + esc(w)).join("<br>") : ""}</p></div>`;
   html += secs;
   host.innerHTML = html;
   saveResult(html);
   host.scrollIntoView({ behavior: "smooth", block: "start" });
 }
+// 備蓄の計算でシミュレーションするジャンルの選択（この端末に保存する）
+const STOCK_GENRE_KEY = "pks_opt_stockgenres_v1";
+function selectedStockGenres() {
+  const on = new Set([...document.querySelectorAll("#stockGenres input:checked")].map(x => x.value));
+  return STOCK_GENRES.filter(([g]) => on.has(g));
+}
+function onStockGenreChange() {
+  try { localStorage.setItem(STOCK_GENRE_KEY, JSON.stringify(selectedStockGenres().map(x => x[0]))); } catch (e) { /* 保存できなくても動作は続ける */ }
+}
+function initStockGenres() {
+  let on = STOCK_GENRES.map(x => x[0]);
+  try { const o = JSON.parse(localStorage.getItem(STOCK_GENRE_KEY) || "null"); if (Array.isArray(o)) on = o; } catch (e) { /* 何もしない */ }
+  const box = document.getElementById("stockGenres");
+  if (!box) return;
+  box.innerHTML = STOCK_GENRES.map(([g, name]) => `<label class="pks-fav" style="margin:0;"><input type="checkbox" value="${esc(g)}" ${on.includes(g) ? "checked" : ""} onchange="onStockGenreChange()"> ${esc(name)}</label>`).join("");
+}
+
 function runStockOptimizer() {
   if (optRunning) return;
   setOptMsg("", true);
@@ -3124,6 +3149,8 @@ function runStockOptimizer() {
   if (set.ex.mode !== "normal") {
     if (new Set([set.ex.main, set.ex.sub1, set.ex.sub2]).size < 3) { setOptMsg("EXモードのメイン・サブのきのみは、3つとも違うタイプにしてください", false); return; }
   }
+  const genres = selectedStockGenres();
+  if (genres.length < 2) { setOptMsg("シミュレーションする料理のジャンルを、2つ以上選んでください（1つだけなら、通常の「最適化する」で、今週のジャンルを選んでください）", false); return; }
   const saved = getSelectedSaved();
   if (!saved.length) { setOptMsg("候補にするポケモンを選んでください", false); return; }
   const C = saved.map(s => prepCandidate(s, set)).filter(Boolean);
@@ -3138,7 +3165,7 @@ function runStockOptimizer() {
   if (set.stockMode === "recipe") warnings.push("「備蓄食材の使い方」が「作る料理のレシピ食材だけ」のときも、備蓄の探索では、すべての食材を備蓄に入れられるものとして評価しています");
   const effort = { fast: 0.4, normal: 1, deep: 3 }[document.getElementById("enEffort")?.value] || 1;
   const out = {};
-  const gen = stockGen(C, set, effort, out);
+  const gen = stockGen(C, set, effort, out, genres);
   optRunning = true;
   const btns = ["btnRun", "btnRunStock"].map(id => document.getElementById(id)).filter(Boolean);
   const bar = document.getElementById("optBar"), wrap = document.getElementById("optProgress");
@@ -3318,5 +3345,6 @@ function showVersionBadge() {
   console.log("エナジー最適化 " + OPT_VERSION);
 }
 showVersionBadge();
+initStockGenres();
 initTabs();
 loadDB();
