@@ -17,7 +17,7 @@ const SLOT_CONFIG = [
 
 
 const TEAM_SIZE = 5;               // 編成枠は5固定
-const OPT_VERSION = "v7.12 料理優先モードの対象を、食材数95個以上に変更（2026-12-05）";   // アップロードの確認用。コードを更新するたびに書き換える
+const OPT_VERSION = "v7.13 データ未確定のポケモンを計算から外す処理を追加（2026-12-05）";   // アップロードの確認用。コードを更新するたびに書き換える
 // 料理優先モード：食材数がこの数以上の料理を作れた食事に、ボーナス点を足して探索する（ボーナスは探索用の点で、表示するエナジーには入れない）
 const PRIO_MIN_COUNT = 95;
 const PRIO_BONUS = 1e6;
@@ -401,6 +401,7 @@ function skillParams(pokemon, kind0, L, m) {
 function prepCandidate(saved, set) {
   let pokemon = pokemonDB.find(p => p.name === saved.p);
   if (!pokemon) return null;
+  if (!(pokemon.helpTime > 0)) return null;   // お手伝い時間が未登録のポケモン（データ未確定）は計算に使えない
   ({ pokemon, saved } = PKS.resolvePokemon(pokemon, saved));   // ミュウ：選んだ食材・メインスキルに差し替える
   const m = modsFor(pokemon, set);
   // 追加で拾う食材（1回のお手伝いごと）
@@ -3218,7 +3219,9 @@ function runOptimizer() {
   const warnings = [];
   if (!saved.length) { setOptMsg("候補にするポケモンを選んでください", false); return; }
   const C = saved.map(s => prepCandidate(s, set)).filter(Boolean);
-  if (!C.length) { setOptMsg("候補のポケモンがデータにありません", false); return; }
+  if (!C.length) { setOptMsg("候補のポケモンがデータにありません（またはデータ未確定です）", false); return; }
+  { const skipped = saved.filter(sv => { const pk = pokemonDB.find(p => p.name === sv.p); return pk && !(pk.helpTime > 0); }).map(sv => sv.label);
+    if (skipped.length) warnings.push("データが未確定（お手伝い時間が未登録）のため、計算から外しました：" + skipped.join("、")); }
   if (C.length < set.teamSize) warnings.push(`候補が${C.length}体のため、${C.length}体で編成します（${set.teamSize}体以上を登録すると提案の幅が広がります）`);
   { const eff = maxValidTeamSize(C, set.teamSize);
     if (eff < Math.min(set.teamSize, C.length)) warnings.push(`伝説・幻ポケモンは同時に編成できないため（ラティアスとラティオスの2体だけは可）、${eff}体で編成します。伝説・幻でないポケモンを増やすと、5体で提案できます`);
