@@ -645,7 +645,7 @@
   <div class="field" style="margin-top:10px;margin-bottom:6px;"><label>備蓄の計算でシミュレーションする料理のジャンル（2つ以上）</label>
     <div id="stockGenres" class="pks-favs" style="grid-template-columns:1fr;"></div>
     <label class="pks-fav" style="margin:8px 0 0;"><input type="checkbox" id="stockMonday" onchange="onStockMondayChange()"> 月曜朝に大型料理（食材数95個以上）を作る</label>
-    <p class="pks-note" style="margin:2px 0 0;">ONにすると、選んだジャンルそれぞれで、月曜朝に食材数95個以上の料理を1食作れるように備蓄を決めます（月曜朝はその料理を作る前提です）。その料理の食材は、備蓄の中に含まれます。</p></div>
+    <p class="pks-note" style="margin:2px 0 0;">ONにすると、選んだジャンルそれぞれで、月曜朝に食材数95個以上の料理を1食作れるように備蓄を決めます（月曜朝はその料理を作る前提です）。その料理の食材は、備蓄の中に含まれます。<b style="color:var(--pks-star);">月曜朝に大型料理を作るには、日曜のうちに鍋容量を上げておく必要があります。①条件の「鍋拡張：日曜に追加した食材数」に、持ち越す数を入れてください。</b></p></div>
   <button class="pks-btn-secondary" id="btnRunStock" onclick="runStockOptimizer()" style="margin-top:0">📦 備蓄を決める（選んだジャンル対応・最悪ケース重視）→</button>
   <p class="pks-note" style="margin:6px 0 0;">料理のジャンルが次の週に決まる場合に、上で選んだジャンルのどれになっても、週間エナジーの一番低いケースが最大になる備蓄を探し、ジャンルごとの編成も出します。①条件の「週末備蓄の入力方法」は「自動」、備蓄の総数を入れておいてください。計算には、選んだジャンルの数に応じた時間がかかります（3つで通常の約3倍）。</p>
   <div id="optProgress" class="pks-progress pks-hidden"><div id="optBar"></div></div>
@@ -684,11 +684,11 @@
 
 </div>
 
-<p class="pks-footnote">豆腐メンタルパパのポケモンスリープ攻略ツール<br><span id="verStamp">ver. 2026-12-03 エナジー最適化ツール v7.14</span></p>
+<p class="pks-footnote">豆腐メンタルパパのポケモンスリープ攻略ツール<br><span id="verStamp">ver. 2026-12-03 エナジー最適化ツール v7.15</span></p>
 </div>
 
 <script src="calc.js?v=7.0"></script>
-<script src="optimizer.js?v=7.14"></script>
+<script src="optimizer.js?v=7.15"></script>
 
 </body>
 </html>
