@@ -17,7 +17,7 @@ const SLOT_CONFIG = [
 
 
 const TEAM_SIZE = 5;               // 編成枠は5固定
-const OPT_VERSION = "v7.16 鍋拡張の交代ルールを追加（2026-12-06）";   // アップロードの確認用。コードを更新するたびに書き換える
+const OPT_VERSION = "v7.18 鍋拡張の交代：睡眠中も毎分タップするON時は、睡眠中も交代（2026-12-06）";   // アップロードの確認用。コードを更新するたびに書き換える
 // 料理優先モード：食材数がこの数以上の料理を作れた食事に、ボーナス点を足して探索する（ボーナスは探索用の点で、表示するエナジーには入れない）
 const PRIO_MIN_COUNT = 95;
 const PRIO_BONUS = 1e6;
@@ -504,12 +504,12 @@ function applySkill(P, trig, i, T, C, st, set, X) {
       break;
     }
     case "advance":   // マジカルフレイム：なべ容量アップ＋料理の大成功率アップ
-      if (X.winTrig) X.winTrig[i] += trig;
+      if (X.winTrig && st.meal >= 0) X.winTrig[i * 21 + st.meal] += trig;
       if (st.meal >= 0) { X.accPot[st.meal] += trig * P.val; X.acc[st.meal] += trig * P.great; }
       break;
     case "cc": if (st.meal >= 0) X.acc[st.meal] += trig * P.val; break;
     case "pot":
-      if (X.winTrig) X.winTrig[i] += trig;
+      if (X.winTrig && st.meal >= 0) X.winTrig[i * 21 + st.meal] += trig;
       if (st.meal >= 0) X.accPot[st.meal] += trig * P.val;
       if (P.heal2 > 0 && c.plusMinus && X.hasPM > 1 && T.length > 1)
         for (let r = 0; r < T.length; r++) if (T[r] !== i) X.add[T[r]] += trig * P.heal2 / (T.length - 1);
@@ -556,8 +556,8 @@ function simulate(sched, C, set, track, opts) {
   const by = track ? Array.from({ length: n }, () => new Float64Array(KN)) : null;   // 個体ごとの食材獲得量（結果の集計表用）
   const snap = track ? new Float64Array(KN) : null;
   const stepSnap = new Float64Array(KN), supBy = new Float64Array(22 * KN);   // 食事ごとに、その食事の前に集まった食材
-  const winTrig = new Float64Array(n); let lastMeal = -2;   // 食事ごとの、鍋拡張の発動回数（期待値）
-  const retire = [], seenRet = new Set();                    // 交代の記録
+  const winTrig = new Float64Array(n * 21);   // ポケモン×食事ごとの、鍋拡張の発動回数（期待値）
+  const retire = [], retiredBlk = new Set();  // 交代の記録
   const X = { berryE: 0, skillE: 0, add, down, acc, accPot, supply, hasPM: 0, extraH, winTrig };
   acc[0] += set.carryCC || 0;                      // 月曜朝の大成功率アップの持ち越し
   const dayE = new Float64Array(7); let lastD = 0, lastE = 0;   // 曜日ごとのきのみ・スキルのエナジー
@@ -579,26 +579,28 @@ function simulate(sched, C, set, track, opts) {
       }
       if (st.sleep) { nightHelps.fill(0); nightTrig.fill(0); }
     }
-    if (opts && opts.potTarget) {
-      if (st.meal !== lastMeal) { winTrig.fill(0); lastMeal = st.meal; }
-      const tgt = st.meal >= 0 ? opts.potTarget[st.meal] : 0;
-      if ((st.meal >= 0 ? accPot[st.meal] : 0) >= tgt - 1e-9) {
-        let T2 = T;
-        for (let q = 0; q < T.length; q++) {
-          const i = T[q];
-          if (!C[i].isPot) continue;
-          let sub = -1;
-          for (const sc of opts.subOrder) {
-            if (T2.includes(sc)) continue;
-            if (teamOk(T2.map(x => x === i ? sc : x), C)) { sub = sc; break; }
-          }
-          if (sub < 0) continue;
-          T2 = T2.map(x => x === i ? sub : x);
-          const key = st.d + "_" + st.bi + "_" + i + "_" + st.meal;
-          if (!seenRet.has(key)) { seenRet.add(key); retire.push({ d: st.d, bi: st.bi, i, sub, m: st.meal, h: st.hIn, n: winTrig[i], need: tgt }); }
+    if (opts && opts.potTarget && (!st.sleep || sleepTap) && !(st.sleep && st.d >= 6)) {
+      // 睡眠中は、「睡眠中も毎分タップする」がONのときだけ交代できる（OFFのときは、起きている2つの時間帯だけ）。
+      // 時間帯ごとの「主な食事」（朝〜昼＝昼ごはん、昼〜夜＝夜ごはん、睡眠中＝翌朝の朝ごはん）に必要な鍋拡張がたまったら、鍋拡張のポケモンを交代し、その時間帯が終わるまで戻さない
+      const mm = st.bi === 0 ? 3 * st.d + 1 : (st.bi === 1 ? 3 * st.d + 2 : 3 * (st.d + 1));
+      const tgt = opts.potTarget[mm];
+      const reached = accPot[mm] >= tgt - 1e-9;
+      let T2 = T;
+      for (let q = 0; q < T.length; q++) {
+        const i = T[q];
+        if (!C[i].isPot) continue;
+        const key = st.d + "_" + st.bi + "_" + i;
+        if (!reached && !retiredBlk.has(key)) continue;
+        let sub = -1;
+        for (const sc of opts.subOrder) {
+          if (T2.includes(sc)) continue;
+          if (teamOk(T2.map(x => x === i ? sc : x), C)) { sub = sc; break; }
         }
-        T = T2;
+        if (sub < 0) continue;
+        T2 = T2.map(x => x === i ? sub : x);
+        if (!retiredBlk.has(key)) { retiredBlk.add(key); retire.push({ d: st.d, bi: st.bi, i, sub, m: mm, h: st.hIn, n: winTrig[i * 21 + mm], need: tgt }); }
       }
+      T = T2;
     }
     let tb = 0, hasPM = 0;
     for (let q = 0; q < T.length; q++) { tb += C[T[q]].otebo; if (C[T[q]].plusMinus) hasPM++; }
@@ -2803,7 +2805,7 @@ function retireHtml(ev, C) {
   const lines = [];
   for (const [i, list] of byI) {
     const need = list.filter(e => e.need > 0);
-    if (!need.length) { lines.push(`${esc(C[i].label)}は鍋拡張が不要なので、${esc(C[list[0].sub].label)}と交代`); continue; }
+    if (!need.length) { lines.push(`${esc(C[i].label)}：${MEAL_NAMES[list[0].m % 3]}ごはんの鍋拡張が不要なので、この時間帯の最初から${esc(C[list[0].sub].label)}と交代`); continue; }
     for (const e of need) lines.push(`${esc(C[i].label)}：${MEAL_NAMES[e.m % 3]}ごはんの鍋拡張が約${Math.max(1, Math.ceil(e.n - 1e-9))}回発動したら（この時間帯の開始から約${e.h.toFixed(1)}時間後）${esc(C[e.sub].label)}と交代`);
   }
   return `<div class="pks-sched-line" style="color:var(--pks-green);font-size:11px;">🔁 ${lines.join("<br>🔁 ")}</div>`;
@@ -2893,7 +2895,7 @@ function renderOptResult(search, C, set, R, warnings, compact) {   // compact=tr
   const dayTot = DAY_NAMES.map((_, d) => sim.dayE[d] + dish.mealE[3 * d] + dish.mealE[3 * d + 1] + dish.mealE[3 * d + 2]);
   if (!compact) html += dailyHtml(dayTot, dish.P, dish.R);
   html += `<div class="pks-result-section-title">曜日ごとの編成と献立（${set.teamSize}枠・同じ時間帯のポケモンは同時に編成）</div>
-    <p class="pks-note" style="margin:0 0 4px;">各ごはんは、その時点までに集まった食材（と週末備蓄）だけで作れます。ごはんの下の編成が集めた食材は、次のごはん以降に使います。🔁は鍋拡張の交代です。必要な回数だけ鍋拡張が発動したら、そのポケモンを別のポケモンと交代してください（次のごはんの分が終わったら、元の編成に戻します）。</p>
+    <p class="pks-note" style="margin:0 0 4px;">各ごはんは、その時点までに集まった食材（と週末備蓄）だけで作れます。ごはんの下の編成が集めた食材は、次のごはん以降に使います。🔁は鍋拡張の交代です。必要な回数だけ鍋拡張が発動したら、そのポケモンを別のポケモンと交代してください（その時間帯が終わるまで戻しません）。睡眠中は、「睡眠中も毎分タップする」がONのときだけ交代します（OFFのときは、睡眠チームは固定です）。</p>
     ${scheduleHtml(search.best, C, dish.P, dish.R, sim.retire)}`;
 
   const rows = C.map((c, i) => ({ c, h: sim.onHours[i], e: sim.onHours[i] > 0 ? sim.eSum[i] / sim.onHours[i] : 0, n: sim.helpsTot[i] }))
@@ -2946,7 +2948,7 @@ function renderOptResult(search, C, set, R, warnings, compact) {   // compact=tr
     "なべ容量は「(基本容量×日曜2倍＋料理パワーアップS)×キャンプチケット1.5倍」で計算し、容量を超える食材数のレシピは作れません。料理パワーアップSは次の料理だけに効き、料理のたびにリセットされます（期待値で計算）",
     "最終エナジーは「(レシピ画面のエナジー＋追加食材の基礎エナジー)×フィールドボーナス×イベントボーナス」で、大成功は2倍（日曜3倍）がかかります。食材の数ボーナスとレシピレベルは、レシピ食材だけにかかります",
     "回復スキル・料理チャンスS・料理パワーアップS・エナジーチャージ・食材セレクト・きのみバースト系（ばけのかわ・りゅうせいぐん・みかづきのいのり含む）を反映しています。ミミッキュは大成功（3倍）が18%で起きる前提の期待値、ラティオスはドラゴンタイプの種類数とラティアスの編成、クレセリアはエスパータイプの種類数で獲得数が増えます。それ以外のスキル（保留中のゆびをふる・オールマイティー・きのみゾーンを含む）は含めていません（ページ下部の一覧を参照）。バリヤード・メタモンは、チームの他のポケモンからランダムにコピーする期待値（スキルレベルは自身の値）で計算しています",
-    "鍋拡張の交代ルール：次のごはんのなべ容量に必要な鍋拡張がたまったら、鍋拡張のポケモン（料理パワーアップS・マジカルフレイム）を、編成にいない別のポケモン（お手伝いで稼ぐ力が高い順）に交代させる前提でも計算し、エナジーが上がるときだけ採用します。必要な量には、期待値のぶれの余裕（15%）を持たせています",
+    "鍋拡張の交代ルール：時間帯ごとの主な食事（朝〜昼は昼ごはん、昼〜夜は夜ごはん、睡眠中は翌朝の朝ごはん）のなべ容量に必要な鍋拡張がたまったら、鍋拡張のポケモン（料理パワーアップS・マジカルフレイム）を、編成にいない別のポケモン（お手伝いで稼ぐ力が高い順）に交代させる前提でも計算し、エナジーが上がるときだけ採用します。睡眠中は交代できないものとして、睡眠チームは固定です。必要な量には、期待値のぶれの余裕（15%）を持たせています",
     "スキルの発動率には「天井」（一定回数のお手伝いでスキルが出なければ、次で確定）を反映しています。上限は、スキルとくい・オールが「142000÷元のお手伝い時間（秒）」回（小数点以下は切り捨て）、それ以外が78回です",
     "ごはんは、起床後1時間・7時間・13時間に作る想定です。その時点までに集まった食材（期待値）と週末備蓄の合計が、それまでに使う食材の合計以上になるように、料理を決めています。月曜の朝は、集まった食材が少ないため、備蓄がないと作れないことがあります。最終日（日曜）の夜に集めた食材は、料理に使えません",
     "睡眠中にストックできるスキル発動は、スキルとくい・オールが最大2回、それ以外は最大1回として計算しています（睡眠中もタップする設定のときは制限しません）",
