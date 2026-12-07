@@ -17,7 +17,7 @@ const SLOT_CONFIG = [
 
 
 const TEAM_SIZE = 5;               // 編成枠は5固定
-const OPT_VERSION = "v7.15 月曜朝の大型料理の確認と注意書きを追加（2026-12-05）";   // アップロードの確認用。コードを更新するたびに書き換える
+const OPT_VERSION = "v7.16 鍋拡張の交代ルールを追加（2026-12-06）";   // アップロードの確認用。コードを更新するたびに書き換える
 // 料理優先モード：食材数がこの数以上の料理を作れた食事に、ボーナス点を足して探索する（ボーナスは探索用の点で、表示するエナジーには入れない）
 const PRIO_MIN_COUNT = 95;
 const PRIO_BONUS = 1e6;
@@ -218,7 +218,7 @@ function buildSteps() {
         else meal = d < 6 ? 3 * (d + 1) : -1;
         let cookK = -1;
         for (let k = 0; k < MEAL_T.length; k++) if (MEAL_T[k] >= start - 1e-9 && MEAL_T[k] < start + dt - 1e-9) cookK = k;
-        STEP_LIST.push({ d, bi, dt, sleep: b.sleep, meal, cookK, first: s === 0 });
+        STEP_LIST.push({ d, bi, dt, sleep: b.sleep, meal, cookK, first: s === 0, hIn: s * dt });
       }
       t0 += b.len;
     });
@@ -437,7 +437,11 @@ function prepCandidate(saved, set) {
 
   const bBase = berryBaseOf(pokemon.type);
   const perBerry = bBase > 0 ? berryEnergyEach(bBase, level, set.field, m.favMult) : 0;
+  // 交代要員としての強さの目安（1時間あたりの、お手伝いで得るきのみ・食材のエナジー。げんき81以上・自分のおてスピのみ）
+  const hph = 3600 / (base0 * (1 - Math.min(cnt("おてスピM") * 0.14 + cnt("おてスピS") * 0.07, 0.35)) * 0.45);
+  const soloVal = hph * ((1 - fr) * bp * perBerry + fr * ingList.reduce((a, x) => a + x[1] * ING_BASE[x[0]], 0));
   return {
+    isPot: kind === "pot" || kind === "advance", soloVal,
     name: pokemon.name, label: saved.label, pokemon, level,
     base0, ownSpeed: cnt("おてスピM") * 0.14 + cnt("おてスピS") * 0.07, otebo: cnt("おてぼ") * 0.05,
     fr, bp, ingList, extraList, helpsUntilFull, skillRate, healMult, kind, val, heal2, bbOwn, bbOther, bbGreat, grp, approx, helps, helpsL, latiosName, extra, firstIng, great, boostType, boostRow, ingSel, skTab, capNight, perBerry,
@@ -500,10 +504,12 @@ function applySkill(P, trig, i, T, C, st, set, X) {
       break;
     }
     case "advance":   // マジカルフレイム：なべ容量アップ＋料理の大成功率アップ
+      if (X.winTrig) X.winTrig[i] += trig;
       if (st.meal >= 0) { X.accPot[st.meal] += trig * P.val; X.acc[st.meal] += trig * P.great; }
       break;
     case "cc": if (st.meal >= 0) X.acc[st.meal] += trig * P.val; break;
     case "pot":
+      if (X.winTrig) X.winTrig[i] += trig;
       if (st.meal >= 0) X.accPot[st.meal] += trig * P.val;
       if (P.heal2 > 0 && c.plusMinus && X.hasPM > 1 && T.length > 1)
         for (let r = 0; r < T.length; r++) if (T[r] !== i) X.add[T[r]] += trig * P.heal2 / (T.length - 1);
@@ -535,7 +541,9 @@ function applySkill(P, trig, i, T, C, st, set, X) {
 }
 
 /* ---------- 1週間のシミュレーション ---------- */
-function simulate(sched, C, set, track) {
+// opts（鍋拡張の交代ルール）：{ potTarget:食事ごとに必要な鍋拡張の量, subOrder:交代要員の候補（強い順） }
+//  次の食事のなべ容量に必要な鍋拡張がたまったら、鍋拡張のポケモンを、チームにいない別のポケモンに交代させる（その食事のぶんが終わるまで）
+function simulate(sched, C, set, track, opts) {
   const n = C.length;
   const e = new Float64Array(n).fill(set.e0);
   const acc = new Float64Array(21), accPot = new Float64Array(21);
@@ -548,13 +556,15 @@ function simulate(sched, C, set, track) {
   const by = track ? Array.from({ length: n }, () => new Float64Array(KN)) : null;   // 個体ごとの食材獲得量（結果の集計表用）
   const snap = track ? new Float64Array(KN) : null;
   const stepSnap = new Float64Array(KN), supBy = new Float64Array(22 * KN);   // 食事ごとに、その食事の前に集まった食材
-  const X = { berryE: 0, skillE: 0, add, down, acc, accPot, supply, hasPM: 0, extraH };
+  const winTrig = new Float64Array(n); let lastMeal = -2;   // 食事ごとの、鍋拡張の発動回数（期待値）
+  const retire = [], seenRet = new Set();                    // 交代の記録
+  const X = { berryE: 0, skillE: 0, add, down, acc, accPot, supply, hasPM: 0, extraH, winTrig };
   acc[0] += set.carryCC || 0;                      // 月曜朝の大成功率アップの持ち越し
   const dayE = new Float64Array(7); let lastD = 0, lastE = 0;   // 曜日ごとのきのみ・スキルのエナジー
   for (const st of STEP_LIST) {
     stepSnap.set(supply);
     { const cur = berryE + X.berryE + X.skillE; dayE[lastD] += cur - lastE; lastE = cur; lastD = st.d; }
-    const T = sched[st.d * 3 + st.bi];
+    let T = sched[st.d * 3 + st.bi];
     if (st.first) {
       if (st.bi === 0 && st.d > 0) {
         // 起床時の回復：睡眠スコア100で+100（性格のげんき回復量の倍率がかかる）。上限は100
@@ -568,6 +578,27 @@ function simulate(sched, C, set, track) {
         }
       }
       if (st.sleep) { nightHelps.fill(0); nightTrig.fill(0); }
+    }
+    if (opts && opts.potTarget) {
+      if (st.meal !== lastMeal) { winTrig.fill(0); lastMeal = st.meal; }
+      const tgt = st.meal >= 0 ? opts.potTarget[st.meal] : 0;
+      if ((st.meal >= 0 ? accPot[st.meal] : 0) >= tgt - 1e-9) {
+        let T2 = T;
+        for (let q = 0; q < T.length; q++) {
+          const i = T[q];
+          if (!C[i].isPot) continue;
+          let sub = -1;
+          for (const sc of opts.subOrder) {
+            if (T2.includes(sc)) continue;
+            if (teamOk(T2.map(x => x === i ? sc : x), C)) { sub = sc; break; }
+          }
+          if (sub < 0) continue;
+          T2 = T2.map(x => x === i ? sub : x);
+          const key = st.d + "_" + st.bi + "_" + i + "_" + st.meal;
+          if (!seenRet.has(key)) { seenRet.add(key); retire.push({ d: st.d, bi: st.bi, i, sub, m: st.meal, h: st.hIn, n: winTrig[i], need: tgt }); }
+        }
+        T = T2;
+      }
     }
     let tb = 0, hasPM = 0;
     for (let q = 0; q < T.length; q++) { tb += C[T[q]].otebo; if (C[T[q]].plusMinus) hasPM++; }
@@ -636,7 +667,7 @@ function simulate(sched, C, set, track) {
     else { const o = st.meal * KN; for (let k = 0; k < KN; k++) supBy[o + k] += supply[k] - stepSnap[k]; }
   }
   dayE[lastD] += berryE + X.berryE + X.skillE - lastE;
-  return { dayE, berryE: berryE + X.berryE, skillE: X.skillE, supply, acc, accPot, onHours, eSum, helpsTot, by, supBy };
+  return { dayE, berryE: berryE + X.berryE, skillE: X.skillE, supply, acc, accPot, onHours, eSum, helpsTot, by, supBy, retire };
 }
 
 /* ---------- 料理チャンス＋大成功（21食）---------- */
@@ -1059,8 +1090,8 @@ function planTimeline(T, P0, iters) {
   return bestP;
 }
 
-function timelinePlan(sched, C, set, R, ev0, iters) {
-  const sim = simulate(sched, C, set, true);
+function timelinePlan(sched, C, set, R, ev0, iters, opts) {
+  const sim = simulate(sched, C, set, true, opts);
   const gs = ev0.gs, caps = ev0.caps;
   const T = buildTimeline(sim, gs, caps, set, R);
   const P0 = new Array(21).fill(-1);
@@ -1080,8 +1111,38 @@ function timelinePlan(sched, C, set, R, ev0, iters) {
   return { sim, dish };
 }
 
-function evaluatePlan(sched, C, set, R) {
-  const sim = simulate(sched, C, set);
+const POT_SWAP_MARGIN = 1.15;   // 必要な鍋拡張の量に、期待値のぶれの余裕を持たせる倍率
+// 献立Pから、食事ごとに必要な鍋拡張の量（なべ容量＝round((基本×日曜2倍＋鍋拡張＋持ち越し)×チケット) が、作る料理の食材数以上になる量）
+function potTargets(P, R, set) {
+  const tk = campTicket ? ENERGY.pot.ticketMult : 1, base = (set.pot + set.potAdd) * set.potMult;
+  const t = new Float64Array(21);
+  for (let m = 0; m < 21; m++) {
+    const j = P[m]; if (j < 0) continue;
+    const baseM = base * (Math.floor(m / 3) === 6 ? ENERGY.pot.weekendMult : 1) + (m === 0 ? (set.carryPot || 0) : 0);
+    t[m] = Math.max(0, ((R[j].count - 0.5) / tk - baseM)) * POT_SWAP_MARGIN;
+  }
+  return t;
+}
+function potSwapRefine(sched, C, set, R, tl0) {
+  const used = new Set(); for (const blk of sched) for (const i of blk) used.add(i);
+  if (![...used].some(i => C[i].isPot)) return null;
+  const subOrder = C.map((c, i) => i).filter(i => !C[i].isPot).sort((a, b) => C[b].soloVal - C[a].soloVal);
+  if (!subOrder.length) return null;
+  const total = tl => tl.sim.berryE + tl.sim.skillE + tl.dish.value;
+  let best = null, P = tl0.dish.P;
+  for (let round = 0; round < 2; round++) {
+    const opts = { potTarget: potTargets(P, R, set), subOrder };
+    const ev = evaluatePlan(sched, C, set, R, opts);
+    const tl = timelinePlan(sched, C, set, R, ev, 12000, opts);
+    const t = total(tl);
+    if (!best || t > best.t) best = { tl, opts, t };
+    P = tl.dish.P;
+  }
+  const t0 = total(tl0);
+  return best && best.t > t0 * (1 + 1e-6) ? { tl: best.tl, opts: best.opts, gain: best.t / t0 - 1 } : null;
+}
+function evaluatePlan(sched, C, set, R, opts) {
+  const sim = simulate(sched, C, set, false, opts);
   const gs = expectedGreatSuccess(sim.acc);
   const caps = mealCapacities(sim.accPot, set);
   const classes = buildMealClasses(gs, caps);
@@ -1951,6 +2012,7 @@ function initTabs() {
 let pokemonDB = [];
 let campTicket = false;
 let sleepTap = false;   // 睡眠中も毎分タップ（初期値OFF）
+let potSwap = true;   // 鍋拡張の交代ルール（初期値ON）
 let noSleepHeal = false;   // 睡眠による元気回復なし（初期値OFF＝睡眠で回復する）
 
 function toggleCamp() {
@@ -1964,6 +2026,11 @@ function toggleSleepTap() {
   saveCond();
 }
 
+function togglePotSwap() {
+  potSwap = !potSwap;
+  document.getElementById("potSwapToggleWrap")?.classList.toggle("on", potSwap);
+  saveCond();
+}
 function toggleNoSleepHeal() {
   noSleepHeal = !noSleepHeal;
   document.getElementById("noSleepHealToggleWrap")?.classList.toggle("on", noSleepHeal);
@@ -2187,7 +2254,7 @@ function saveCond() {
     const f = {};
     for (const id of COND_FIELDS) { const el = document.getElementById(id); if (el) f[id] = el.value; }
     const favs = [...document.querySelectorAll("#enFavs input:checked")].map(x => x.value);
-    localStorage.setItem(COND_KEY, JSON.stringify({ camp: campTicket, sleepTap, noSleepHeal, favs, f }));
+    localStorage.setItem(COND_KEY, JSON.stringify({ camp: campTicket, sleepTap, noSleepHeal, potSwap, favs, f }));
   } catch (e) { /* 保存できなくても動作は続ける */ }
 }
 function loadCond() {
@@ -2197,6 +2264,7 @@ function loadCond() {
     campTicket = !!o.camp;
     sleepTap = !!o.sleepTap;
     noSleepHeal = !!o.noSleepHeal;
+    potSwap = o.potSwap === undefined ? true : !!o.potSwap;
     for (const [id, v] of Object.entries(o.f || {})) {
       const el = document.getElementById(id);
       if (!el || !COND_FIELDS.includes(id)) continue;
@@ -2209,6 +2277,7 @@ function loadCond() {
   document.getElementById("campToggleWrap")?.classList.toggle("on", campTicket);
   document.getElementById("sleepTapToggleWrap")?.classList.toggle("on", sleepTap);
   document.getElementById("noSleepHealToggleWrap")?.classList.toggle("on", noSleepHeal);
+  document.getElementById("potSwapToggleWrap")?.classList.toggle("on", potSwap);
   onModeChange();
   onStockInputChange();
   if (!condReady) {
@@ -2502,7 +2571,7 @@ function getSettings() {
   const exMode = (mode === "wakakusa" || mode === "cyan") ? mode : "normal";   // EXステージだけ、メイン・サブの設定が別になる
   const ex = { mode: exMode, main: val("enMain"), sub1: val("enSub1"), sub2: val("enSub2"), buff: val("enExBuff") || "berry" };
   return {
-    noSleepHeal,
+    noSleepHeal, potSwap,
     field: Math.max(0, num("enField", 0)) / 100,
     pot: Math.max(0, Math.floor(num("enPot", 15))),
     recipeLv: Math.min(70, Math.max(1, Math.round(num("enRecipeLv", 30)))),
@@ -2728,7 +2797,18 @@ function roleTags(c) {
 
 // 曜日ごとの編成の中に、朝・昼・夜の献立を入れて表示する
 const MEAL_NAMES = ["朝", "昼", "夜"];
-function scheduleHtml(sched, C, P, RR) {
+function retireHtml(ev, C) {
+  const byI = new Map();
+  for (const e of ev) { if (!byI.has(e.i)) byI.set(e.i, []); byI.get(e.i).push(e); }
+  const lines = [];
+  for (const [i, list] of byI) {
+    const need = list.filter(e => e.need > 0);
+    if (!need.length) { lines.push(`${esc(C[i].label)}は鍋拡張が不要なので、${esc(C[list[0].sub].label)}と交代`); continue; }
+    for (const e of need) lines.push(`${esc(C[i].label)}：${MEAL_NAMES[e.m % 3]}ごはんの鍋拡張が約${Math.max(1, Math.ceil(e.n - 1e-9))}回発動したら（この時間帯の開始から約${e.h.toFixed(1)}時間後）${esc(C[e.sub].label)}と交代`);
+  }
+  return `<div class="pks-sched-line" style="color:var(--pks-green);font-size:11px;">🔁 ${lines.join("<br>🔁 ")}</div>`;
+}
+function scheduleHtml(sched, C, P, RR, retire) {
   let html = "";
   for (let d = 0; d < 7; d++) {
     const parts = [];
@@ -2736,6 +2816,8 @@ function scheduleHtml(sched, C, P, RR) {
       const m = 3 * d + b, j = P ? P[m] : -1;
       parts.push(`<div class="pks-sched-line" style="color:var(--pks-star-soft);"><b>🍽 ${MEAL_NAMES[b]}</b>${j >= 0 ? esc(RR[j].label) : "なし（食材が足りない）"}</div>`);
       parts.push(`<div class="pks-sched-line"><b>${BLOCK_LABELS[b]}</b>${sched[m].map(i => esc(C[i].label)).join("、")}</div>`);
+      const rv = (retire || []).filter(e => e.d === d && e.bi === b);
+      if (rv.length) parts.push(retireHtml(rv, C));
     }
     html += `<div class="pks-pb-card" style="margin-top:6px;"><div class="pks-pb-name">${DAY_NAMES[d]}</div>${parts.join("")}</div>`;
   }
@@ -2743,9 +2825,9 @@ function scheduleHtml(sched, C, P, RR) {
 }
 
 /* ===== 食材の集計表（どの個体が、どの食材を1週間で何個集めるか）===== */
-function ingTableHtml(search, C, set, dish, plan) {
+function ingTableHtml(search, C, set, dish, plan, opts) {
   if (dish.status !== "optimal") return "";
-  const simT = simulate(search.best, C, set, true);
+  const simT = simulate(search.best, C, set, true, opts);
   const cols = C.map((c, i) => i).filter(i => simT.onHours[i] > 0);
   const useStock = set.stockTotal > 0 && dish.stock;
   const usedR = new Float64Array(KN), usedE = new Float64Array(KN);   // 使用：レシピ食材（必須）／すきま食材（なべの余り枠）
@@ -2784,7 +2866,11 @@ function renderOptResult(search, C, set, R, warnings, compact) {   // compact=tr
   const host = document.getElementById("optResult");
   const best = search.bestEv, base0 = search.baseline || search.bestEv;
   // 食材が集まる時間を考えて、「その食事の時点までに集まった食材（＋備蓄）」だけで作れる献立にする
-  const tl = timelinePlan(search.best, C, set, R, best, 30000);
+  const tl0 = timelinePlan(search.best, C, set, R, best, 30000);
+  // 鍋拡張の交代ルール：必要な鍋拡張がたまったら、鍋拡張のポケモンを別のポケモンに交代させる。エナジーが上がるときだけ採用する
+  const sw = set.potSwap ? potSwapRefine(search.best, C, set, R, tl0) : null;
+  const tl = sw ? sw.tl : tl0;
+  const swOpts = sw ? sw.opts : null;
   const tlBase = (search.baselineSched && search.baselineSched !== search.best) ? timelinePlan(search.baselineSched, C, set, R, base0, 8000) : tl;
   const sim = tl.sim, dish = tl.dish;
   const bestTotal = sim.berryE + sim.skillE + dish.value;
@@ -2797,6 +2883,7 @@ function renderOptResult(search, C, set, R, warnings, compact) {   // compact=tr
       <div class="pks-surplus-val">${fmtE(bestTotal)}</div>
       <div class="pks-surplus-desc">最も良い「${set.teamSize}体固定の編成」 ${fmtE(baseTotal)} に対して ${gain >= 0 ? "+" : ""}${gain.toFixed(1)}%</div>
     </div>
+    ${sw ? `<div class="pks-extra-item" style="color:var(--pks-green);margin-top:8px;">🔁 鍋拡張の交代ルールを適用（適用しない場合より週間エナジー ${(sw.gain * 100).toFixed(1)}% 増）</div>` : ""}
     <div class="pks-result-section-title">内訳</div>
     <div class="pks-pb-row"><span class="pks-pb-ing">きのみ</span><span class="pks-pb-val">${fmtE(sim.berryE)}</span></div>
     <div class="pks-pb-row"><span class="pks-pb-ing">スキル（エナジーチャージ）</span><span class="pks-pb-val">${fmtE(sim.skillE)}</span></div>
@@ -2806,8 +2893,8 @@ function renderOptResult(search, C, set, R, warnings, compact) {   // compact=tr
   const dayTot = DAY_NAMES.map((_, d) => sim.dayE[d] + dish.mealE[3 * d] + dish.mealE[3 * d + 1] + dish.mealE[3 * d + 2]);
   if (!compact) html += dailyHtml(dayTot, dish.P, dish.R);
   html += `<div class="pks-result-section-title">曜日ごとの編成と献立（${set.teamSize}枠・同じ時間帯のポケモンは同時に編成）</div>
-    <p class="pks-note" style="margin:0 0 4px;">各ごはんは、その時点までに集まった食材（と週末備蓄）だけで作れます。ごはんの下の編成が集めた食材は、次のごはん以降に使います。</p>
-    ${scheduleHtml(search.best, C, dish.P, dish.R)}`;
+    <p class="pks-note" style="margin:0 0 4px;">各ごはんは、その時点までに集まった食材（と週末備蓄）だけで作れます。ごはんの下の編成が集めた食材は、次のごはん以降に使います。🔁は鍋拡張の交代です。必要な回数だけ鍋拡張が発動したら、そのポケモンを別のポケモンと交代してください（次のごはんの分が終わったら、元の編成に戻します）。</p>
+    ${scheduleHtml(search.best, C, dish.P, dish.R, sim.retire)}`;
 
   const rows = C.map((c, i) => ({ c, h: sim.onHours[i], e: sim.onHours[i] > 0 ? sim.eSum[i] / sim.onHours[i] : 0, n: sim.helpsTot[i] }))
     .filter(r => r.h > 0).sort((a, b) => b.h - a.h);
@@ -2845,7 +2932,7 @@ function renderOptResult(search, C, set, R, warnings, compact) {   // compact=tr
         <div style="font-size:12px;line-height:1.8;color:var(--pks-text);">${lines.length ? lines.join("<br>") : "作れる料理がありません（なべ容量や食材が不足）"}</div></div>`;
     };
     html += `<div class="pks-result-section-title">作る料理（21食）</div>${grp([18, 19, 20], "日曜の3食（大成功で3倍）")}${grp(Array.from({ length: 18 }, (_, m) => m), "月〜土の18食")}`;
-    html += ingTableHtml(search, C, set, dish, plan);
+    html += ingTableHtml(search, C, set, dish, plan, swOpts);
     const fmtList = arr => arr.map((v, k) => [v, k]).filter(x => x[0] >= 0.5).sort((a, b) => b[0] - a[0]).map(x => `${esc(ING_NAMES[x[1]])} ${Math.round(x[0])}個`).join("、");
     const exList = fmtList(dish.extra), stList = fmtList(dish.stock);
     if (exList) html += `<div class="pks-result-section-title">追加食材として入れる食材（なべの余り枠）</div><div class="pks-extra-item">${exList}</div>`;
@@ -2859,6 +2946,7 @@ function renderOptResult(search, C, set, R, warnings, compact) {   // compact=tr
     "なべ容量は「(基本容量×日曜2倍＋料理パワーアップS)×キャンプチケット1.5倍」で計算し、容量を超える食材数のレシピは作れません。料理パワーアップSは次の料理だけに効き、料理のたびにリセットされます（期待値で計算）",
     "最終エナジーは「(レシピ画面のエナジー＋追加食材の基礎エナジー)×フィールドボーナス×イベントボーナス」で、大成功は2倍（日曜3倍）がかかります。食材の数ボーナスとレシピレベルは、レシピ食材だけにかかります",
     "回復スキル・料理チャンスS・料理パワーアップS・エナジーチャージ・食材セレクト・きのみバースト系（ばけのかわ・りゅうせいぐん・みかづきのいのり含む）を反映しています。ミミッキュは大成功（3倍）が18%で起きる前提の期待値、ラティオスはドラゴンタイプの種類数とラティアスの編成、クレセリアはエスパータイプの種類数で獲得数が増えます。それ以外のスキル（保留中のゆびをふる・オールマイティー・きのみゾーンを含む）は含めていません（ページ下部の一覧を参照）。バリヤード・メタモンは、チームの他のポケモンからランダムにコピーする期待値（スキルレベルは自身の値）で計算しています",
+    "鍋拡張の交代ルール：次のごはんのなべ容量に必要な鍋拡張がたまったら、鍋拡張のポケモン（料理パワーアップS・マジカルフレイム）を、編成にいない別のポケモン（お手伝いで稼ぐ力が高い順）に交代させる前提でも計算し、エナジーが上がるときだけ採用します。必要な量には、期待値のぶれの余裕（15%）を持たせています",
     "スキルの発動率には「天井」（一定回数のお手伝いでスキルが出なければ、次で確定）を反映しています。上限は、スキルとくい・オールが「142000÷元のお手伝い時間（秒）」回（小数点以下は切り捨て）、それ以外が78回です",
     "ごはんは、起床後1時間・7時間・13時間に作る想定です。その時点までに集まった食材（期待値）と週末備蓄の合計が、それまでに使う食材の合計以上になるように、料理を決めています。月曜の朝は、集まった食材が少ないため、備蓄がないと作れないことがあります。最終日（日曜）の夜に集めた食材は、料理に使えません",
     "睡眠中にストックできるスキル発動は、スキルとくい・オールが最大2回、それ以外は最大1回として計算しています（睡眠中もタップする設定のときは制限しません）",
