@@ -454,6 +454,11 @@
       <div style="font-size:11px;color:var(--pks-text-dim);margin-top:2px;">ゴプラの経験値移しなどで、睡眠による回復が0になる運用向け。ONだと、起床時の回復は、睡眠チームのポケモンもボックスと同じ+5（上限100）だけになります</div></div>
     <div class="pks-toggle-wrap" onclick="toggleNoSleepHeal()" id="noSleepHealToggleWrap"><div class="pks-toggle"></div></div>
   </div>
+  <div style="display:flex;align-items:center;justify-content:space-between;margin-top:14px;">
+    <div><div style="font-size:13px;font-weight:700;color:var(--pks-text);">鍋拡張の交代ルールを使う</div>
+      <div style="font-size:11px;color:var(--pks-text-dim);margin-top:2px;">次のごはんに必要な鍋拡張がたまったら、鍋拡張のポケモンを別のポケモンと交代する前提で計算します（エナジーが上がるときだけ採用）</div></div>
+    <div class="pks-toggle-wrap on" onclick="togglePotSwap()" id="potSwapToggleWrap"><div class="pks-toggle"></div></div>
+  </div>
 </div>
 
 <div class="pks-panel">
@@ -684,11 +689,11 @@
 
 </div>
 
-<p class="pks-footnote">豆腐メンタルパパのポケモンスリープ攻略ツール<br><span id="verStamp">ver. 2026-12-03 エナジー最適化ツール v7.15</span></p>
+<p class="pks-footnote">豆腐メンタルパパのポケモンスリープ攻略ツール<br><span id="verStamp">ver. 2026-12-03 エナジー最適化ツール v7.16</span></p>
 </div>
 
 <script src="calc.js?v=7.0"></script>
-<script src="optimizer.js?v=7.15"></script>
+<script src="optimizer.js?v=7.16"></script>
 
 </body>
 </html>
