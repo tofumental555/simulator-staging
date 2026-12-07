@@ -17,7 +17,7 @@ const SLOT_CONFIG = [
 
 
 const TEAM_SIZE = 5;               // 編成枠は5固定
-const OPT_VERSION = "v7.14 実績の一括削除・備蓄の月曜朝大型料理モードを追加（2026-12-05）";   // アップロードの確認用。コードを更新するたびに書き換える
+const OPT_VERSION = "v7.15 月曜朝の大型料理の確認と注意書きを追加（2026-12-05）";   // アップロードの確認用。コードを更新するたびに書き換える
 // 料理優先モード：食材数がこの数以上の料理を作れた食事に、ボーナス点を足して探索する（ボーナスは探索用の点で、表示するエナジーには入れない）
 const PRIO_MIN_COUNT = 95;
 const PRIO_BONUS = 1e6;
@@ -2877,7 +2877,7 @@ function renderOptResult(search, C, set, R, warnings, compact) {   // compact=tr
   }
   const all = compact ? warnings : notes.concat(warnings);
   html += `<div class="pks-extra-item" style="margin-top:12px;">${all.map(n => "・" + esc(n)).join("<br>")}</div></div>`;
-  if (compact) return { html, total: bestTotal };
+  if (compact) return { html, total: bestTotal, first: dish.P[0] >= 0 ? dish.R[dish.P[0]] : null };   // first=月曜朝の料理
   host.innerHTML = html;
   saveResult(html); syncActuals();
   host.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -3119,7 +3119,7 @@ function* stockGen(C, set, effort, out, genres, useMonday) {   // genres=シミ�
   if (useMonday) {
     const opts = gsList.map(x => { const cap0 = x.prep.T.cap[0]; const l = []; x.Rg.forEach((r, j) => { if (r.count >= PRIO_MIN_COUNT && r.count <= cap0) l.push(j); }); return l; });
     const idxG = [];
-    gsList.forEach((x, i) => { if (opts[i].length) idxG.push(i); else warn.push(`${x.gname}は、月曜朝のなべ容量（${Math.round(x.prep.T.cap[0])}個）で作れる食材数${PRIO_MIN_COUNT}個以上の料理がないため、月曜朝の大型料理は対象外にしました`); });
+    gsList.forEach((x, i) => { if (opts[i].length) idxG.push(i); else warn.push(`${x.gname}は、月曜朝のなべ容量（${Math.round(x.prep.T.cap[0])}個）で作れる食材数${PRIO_MIN_COUNT}個以上の料理がないため、月曜朝の大型料理は対象外にしました。日曜に鍋拡張を持ち越すと、作れるようになります（①条件の「鍋拡張：日曜に追加した食材数」）`); });
     let combos = [[]];
     for (const i of idxG) { const next = []; for (const c of combos) for (const j of opts[i]) next.push(c.concat([[i, j]])); combos = next; }
     let bestC = null;
@@ -3172,12 +3172,13 @@ function renderStockResult(out, C, set, warnings) {
   const host = document.getElementById("optResult");
   const S = out.S, sum = S.reduce((a, b) => a + b, 0);
   let secs = "";
-  const rows = [];
+  const rows = [], mondayFail = [];
   for (const x of out.gs) {
     const setM = Object.assign({}, x.setG, { stockManual: true, stockVec: S.slice(), stockN: 0, stockTotal: sum });
     const ev = evaluatePlan(x.search.best, C, setM, x.Rg);
     const sr = { best: x.search.best, bestEv: ev, baseline: x.search.baseline, baselineSched: x.search.baselineSched };
     const r = renderOptResult(sr, C, setM, x.Rg, [], true);
+    if (x.setG.mondayRecipe && !(r.first && r.first.count >= PRIO_MIN_COUNT)) mondayFail.push(x.gname);   // 月曜朝の大型料理が、献立に入っていない
     rows.push({ gname: x.gname, total: r.total, own: x.own });
     secs += `<div class="pks-result-section-title" style="font-size:14px;color:var(--pks-star-soft);margin-top:18px;">━━ ${esc(x.gname)}になった週の提案 ━━</div>` + r.html;
   }
@@ -3185,7 +3186,14 @@ function renderStockResult(out, C, set, warnings) {
   const stockList = S.map((v, k) => [v, k]).filter(x => x[0] > 0).sort((a, b) => b[0] - a[0]).map(x => `${esc(ING_NAMES[x[1]])} ${x[0]}個`).join("、");
   const td = "padding:4px 6px;text-align:right;color:var(--pks-text);border-bottom:1px solid rgba(169,142,232,0.12);white-space:nowrap;";
   const th = "padding:4px 6px;text-align:right;color:var(--pks-text-dim);border-bottom:1px solid var(--pks-border);white-space:nowrap;";
-  let html = `<div class="pks-panel"><div class="pks-panel-title">📦 ${out.gs.length}ジャンル対応の備蓄（最悪ケース重視）</div>
+  const alerts = warnings.slice();
+  if (mondayFail.length) alerts.unshift(`月曜朝に大型料理（食材数${PRIO_MIN_COUNT}個以上）を作る献立にできなかったジャンル：${mondayFail.join("、")}。月曜朝のなべ容量が足りない可能性があります`);
+  if (out.monday && out.monday.length) {
+    const cap0 = Math.min(...out.gs.map(x => Math.round(x.prep.T.cap[0])));
+    alerts.push(`月曜朝に大型料理を作るには、日曜のうちに鍋容量を上げておく必要があります（日曜に料理パワーアップSなどで鍋拡張を発動し、月曜に持ち越す）。①条件の「鍋拡張：日曜に追加した食材数」に、持ち越す数を入れてください（今の設定での月曜朝のなべ容量は約${cap0}個です）。大成功率アップを持ち越す場合も、同じ欄の「料理チャンス」に入れてください`);
+  }
+  const alertHtml = alerts.length ? `<div class="pks-shortage" style="margin-top:0;margin-bottom:10px;"><div class="pks-shortage-label">⚠ 確認してください</div><div class="pks-shortage-item">${alerts.map(w => "・" + esc(w)).join("<br>")}</div></div>` : "";
+  let html = `<div class="pks-panel"><div class="pks-panel-title">📦 ${out.gs.length}ジャンル対応の備蓄（最悪ケース重視）</div>${alertHtml}
     <div class="pks-surplus"><div class="pks-surplus-label">選んだどのジャンルになっても確保できる週間エナジー（最悪ケース・目安）</div>
       <div class="pks-surplus-val">${fmtE(worst.total)}</div>
       <div class="pks-surplus-desc">一番低くなるのは「${esc(worst.gname)}」の週です</div></div>
@@ -3197,7 +3205,7 @@ function renderStockResult(out, C, set, warnings) {
     ${rows.map(r => `<tr><td style="${td}text-align:left;">${esc(r.gname)}</td><td style="${td}font-weight:700;">${fmtE(r.total)}</td><td style="${td}color:var(--pks-text-dim);">${fmtE(r.own)}</td><td style="${td}color:${r.total >= r.own ? "var(--pks-green)" : "var(--pks-text-dim)"};">${r.total - r.own >= 0 ? "+" : ""}${fmtE(r.total - r.own)}</td></tr>`).join("")}
     </tbody></table></div>
     <p class="pks-note" style="margin:8px 0 0;">料理のジャンルは次の週に決まる前提で、備蓄を選んだジャンル（${out.gs.map(x => esc(x.gname)).join("・")}）で共通にしたときの目安です。「そのジャンル専用の備蓄なら」は、ジャンルが先に分かっている場合の参考値で、差が小さいほど、共通の備蓄でも損が少ないことを表します。</p>
-    <p class="pks-note" style="margin:6px 0 0;">各ジャンルの編成は、そのジャンル専用の備蓄で探した編成を使い、共通の備蓄で評価し直しています（編成の再探索はしていません）。備蓄の組み合わせの探索は、軽量な評価で行い、下の各ジャンルの結果は、厳しい評価で計算し直した値です（そのため、わずかにずれます）。${warnings.length ? "<br>" + warnings.map(w => "・" + esc(w)).join("<br>") : ""}</p></div>`;
+    <p class="pks-note" style="margin:6px 0 0;">各ジャンルの編成は、そのジャンル専用の備蓄で探した編成を使い、共通の備蓄で評価し直しています（編成の再探索はしていません）。備蓄の組み合わせの探索は、軽量な評価で行い、下の各ジャンルの結果は、厳しい評価で計算し直した値です（そのため、わずかにずれます）。</p></div>`;
   html += secs;
   host.innerHTML = html;
   saveResult(html);
