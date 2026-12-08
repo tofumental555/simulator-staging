@@ -416,6 +416,25 @@
     .pks-tabbtn { flex:1; font-family:'Zen Maru Gothic',sans-serif; font-size:12px; font-weight:800; padding:9px 2px; border-radius:11px; cursor:pointer;
       color:var(--pks-text-dim); background:rgba(169,142,232,0.08); border:1.5px solid var(--pks-border); touch-action:manipulation; }
     .pks-tabbtn.active { color:var(--pks-text); background:linear-gradient(135deg, var(--pks-night-panel), var(--pks-night-panel-2)); border-color:var(--pks-purple); }
+
+    /* ===== v7.20 最適化計算／備蓄計算のモード分け ===== */
+    .pks-modebar { display:flex; gap:8px; margin-bottom:12px; }
+    .pks-modebtn { flex:1; font-family:'Zen Maru Gothic',sans-serif; font-size:14px; font-weight:900; line-height:1.3; padding:10px 4px; border-radius:12px; cursor:pointer;
+      color:var(--pks-text-dim); background:rgba(169,142,232,0.08); border:2px solid var(--pks-border); touch-action:manipulation; }
+    .pks-modebtn small { display:block; font-size:10px; font-weight:700; opacity:0.85; margin-top:2px; }
+    .pks-modebtn[data-mode="opt"].active { color:#2a1f4d; background:linear-gradient(135deg, var(--pks-star), #ffb84d); border-color:var(--pks-star); }
+    .pks-modebtn[data-mode="stock"].active { color:#10281d; background:linear-gradient(135deg, #7fd9a8, #4fbf8a); border-color:var(--pks-green); }
+    .pks-mode-opt, #optResult > .pks-panel { border-color:rgba(255,209,102,0.5); box-shadow:inset 5px 0 0 var(--pks-star), 0 12px 32px rgba(0,0,0,0.35); }
+    .pks-mode-stock, #stockResult > .pks-panel:first-of-type { border-color:var(--pks-border-green); box-shadow:inset 5px 0 0 var(--pks-green), 0 12px 32px rgba(0,0,0,0.35); }
+    .pks-mode-badge { display:inline-block; font-family:'Zen Maru Gothic',sans-serif; font-size:12.5px; font-weight:900; padding:4px 12px; border-radius:999px; margin-bottom:12px; }
+    .pks-mode-badge.opt { color:var(--pks-star-soft); background:rgba(255,209,102,0.16); border:1.5px solid rgba(255,209,102,0.6); }
+    .pks-mode-badge.stock { color:var(--pks-green); background:rgba(127,217,168,0.14); border:1.5px solid var(--pks-border-green); }
+    .pks-btn-stock { width:100%; font-family:'Zen Maru Gothic',sans-serif; font-size:14px; font-weight:900; letter-spacing:0.04em; color:#10281d;
+      background:linear-gradient(135deg, #7fd9a8 0%, #4fbf8a 100%); border:none; border-radius:12px; padding:13px; cursor:pointer; margin-top:6px; display:block; }
+    .pks-btn-stock:disabled { opacity:0.4; cursor:not-allowed; }
+    .pks-btn-transfer { width:100%; font-family:'Zen Maru Gothic',sans-serif; font-size:13px; font-weight:900; color:#10281d;
+      background:linear-gradient(135deg, #7fd9a8 0%, #4fbf8a 100%); border:none; border-radius:12px; padding:12px; cursor:pointer; margin-top:10px; display:block; touch-action:manipulation; }
+    #stockBar { background:linear-gradient(90deg, #4fbf8a, #7fd9a8); }
 </style>
 </head>
 <body>
@@ -560,7 +579,7 @@
       <option value="manual">手動（食材ごとに個数を入れる）</option></select></div>
   </div>
   <div id="stockManualBox" class="pks-hidden">
-    <p class="pks-note">食材ごとの個数を入れてください。合計の上限は800個です。手動の場合、ここで入れた食材が月曜の朝の手持ちになり、ツールは備蓄を追加しません。</p>
+    <p class="pks-note">食材ごとの個数を入れてください。合計の上限は800個です。手動の場合、ここで入れた食材が月曜の朝の手持ちになり、ツールは備蓄を追加しません。③の「備蓄計算」の結果から、ここへ転送することもできます。</p>
     <div id="stockManualList" class="pks-row2"></div>
     <div id="stockManualTotal" class="pks-total-line"></div>
   </div>
@@ -633,31 +652,57 @@
 </div>
 
 <div class="pks-tab pks-hidden" id="tab_run">
+
+<div class="pks-modebar">
+  <button class="pks-modebtn" type="button" data-mode="opt" onclick="showMode('opt')">⚡ 最適化計算<small>今週の編成・献立を決める</small></button>
+  <button class="pks-modebtn" type="button" data-mode="stock" onclick="showMode('stock')">📦 備蓄計算<small>来週に備える食材を決める</small></button>
+</div>
+
 <div class="pks-panel">
-  <div class="field" style="margin-bottom:0;">
+  <div class="pks-panel-title">🔧 共通設定（どちらの計算にも使います）</div>
+  <div class="field">
     <label for="enEffort">探索の細かさ</label>
     <div class="pks-sw"><select id="enEffort">
       <option value="fast">速い（目安）</option><option value="normal" selected>標準</option><option value="deep">じっくり（時間がかかります）</option></select></div>
   </div>
-  <div class="field" style="margin-top:10px;margin-bottom:0;">
+  <div class="field" style="margin-bottom:0;">
     <label for="enScope">探索の範囲</label>
     <div class="pks-sw"><select id="enScope">
       <option value="both" selected>両方試して、よいほうを採用（おすすめ・時間は約2倍）</option>
       <option value="core">主要な役から始める（好物のきのみ・食材・料理チャンス・げんきオール）→ そのあと全候補で入れ替え</option>
       <option value="all">全候補から探す</option></select></div>
   </div>
-  <button class="pks-btn-primary" id="btnRun" onclick="runOptimizer()">最適化する →</button>
-  <div class="field" style="margin-top:10px;margin-bottom:6px;"><label>備蓄の計算でシミュレーションする料理のジャンル（2つ以上）</label>
-    <div id="stockGenres" class="pks-favs" style="grid-template-columns:1fr;"></div>
-    <label class="pks-fav" style="margin:8px 0 0;"><input type="checkbox" id="stockMonday" onchange="onStockMondayChange()"> 月曜朝に大型料理（食材数95個以上）を作る</label>
-    <p class="pks-note" style="margin:2px 0 0;">ONにすると、選んだジャンルそれぞれで、月曜朝に食材数95個以上の料理を1食作れるように備蓄を決めます（月曜朝はその料理を作る前提です）。その料理の食材は、備蓄の中に含まれます。<b style="color:var(--pks-star);">月曜朝に大型料理を作るには、日曜のうちに鍋容量を上げておく必要があります。①条件の「鍋拡張：日曜に追加した食材数」に、持ち越す数を入れてください。</b></p></div>
-  <button class="pks-btn-secondary" id="btnRunStock" onclick="runStockOptimizer()" style="margin-top:0">📦 備蓄を決める（選んだジャンル対応・最悪ケース重視）→</button>
-  <p class="pks-note" style="margin:6px 0 0;">料理のジャンルが次の週に決まる場合に、上で選んだジャンルのどれになっても、週間エナジーの一番低いケースが最大になる備蓄を探し、ジャンルごとの編成も出します。①条件の「週末備蓄の入力方法」は「自動」、備蓄の総数を入れておいてください。計算には、選んだジャンルの数に応じた時間がかかります（3つで通常の約3倍）。</p>
-  <div id="optProgress" class="pks-progress pks-hidden"><div id="optBar"></div></div>
-  <div id="optMsg" class="pks-save-msg"></div>
 </div>
 
-<div id="optResult"></div>
+<!-- ===== モードA：最適化計算 ===== -->
+<div id="mode_opt">
+  <div class="pks-panel pks-mode-opt">
+    <div class="pks-mode-badge opt">⚡ 最適化計算</div>
+    <p class="pks-note" style="margin-bottom:8px;">今週の料理ジャンルが決まっているときに使います。①条件の設定（ジャンル・備蓄など）で、1週間の編成・献立・食材の使い方を提案します。</p>
+    <button class="pks-btn-primary" id="btnRun" onclick="runOptimizer()">⚡ 最適化する →</button>
+    <div id="optProgress" class="pks-progress pks-hidden"><div id="optBar"></div></div>
+    <div id="optMsg" class="pks-save-msg"></div>
+  </div>
+  <div id="optResult"></div>
+</div>
+
+<!-- ===== モードB：備蓄計算 ===== -->
+<div id="mode_stock" class="pks-hidden">
+  <div class="pks-panel pks-mode-stock">
+    <div class="pks-mode-badge stock">📦 備蓄計算</div>
+    <p class="pks-note" style="margin-bottom:8px;">来週の料理ジャンルがまだ決まっていないときに使います。選んだジャンルのどれになっても、週間エナジーの一番低いケースが最大になる備蓄を探します。計算後に、結果を①条件の備蓄欄へ転送できます。</p>
+    <div class="field" style="margin-bottom:6px;"><label>シミュレーションする料理のジャンル（2つ以上）</label>
+      <div id="stockGenres" class="pks-favs" style="grid-template-columns:1fr;"></div>
+      <label class="pks-fav" style="margin:8px 0 0;"><input type="checkbox" id="stockMonday" onchange="onStockMondayChange()"> 月曜朝に大型料理（食材数95個以上）を作る</label>
+      <p class="pks-note" style="margin:2px 0 0;">ONにすると、選んだジャンルそれぞれで、月曜朝に食材数95個以上の料理を1食作れるように備蓄を決めます（月曜朝はその料理を作る前提です）。その料理の食材は、備蓄の中に含まれます。<b style="color:var(--pks-star);">月曜朝に大型料理を作るには、日曜のうちに鍋容量を上げておく必要があります。①条件の「鍋拡張：日曜に追加した食材数」に、持ち越す数を入れてください。</b></p></div>
+    <button class="pks-btn-stock" id="btnRunStock" onclick="runStockOptimizer()">📦 備蓄を決める →</button>
+    <p class="pks-note" style="margin:6px 0 0;">備蓄の総数は、①条件の「週末備蓄で用意できる食材の総数」を使います（手動入力のときは、その総数欄が空なら手動入力の合計）。計算には、選んだジャンルの数に応じた時間がかかります（3つで通常の約3倍）。</p>
+    <div id="stockProgress" class="pks-progress pks-hidden"><div id="stockBar"></div></div>
+    <div id="stockMsg" class="pks-save-msg"></div>
+  </div>
+  <div id="stockResult"></div>
+</div>
+
 </div>
 
 <div class="pks-tab pks-hidden" id="tab_info">
@@ -677,6 +722,7 @@
   ・ きのみバースト系のスキルは計算に含めています。ミミッキュは大成功（3倍）が18%で起きる前提の期待値、ラティオスはチームのドラゴンタイプの種類数とラティアスの編成、クレセリアはチームのエスパータイプの種類数で、獲得できるきのみが増えます<br>
   ・ 食材ゲットS（標準タイプ）は、ランダムな食材を全食材に均等に配分する近似です。いやしのはどう（ラティアス）は、自分以外のランダムな2匹がげんき回復とおてつだい即完了（きのみ・食材の獲得）を受ける想定です（ラティオスがいると即完了の回数が増えます）<br>
   ・ プラス（プラスル・ストリンダー）は、ほかのプラス／マイナス持ちがチームにいると自分のLv1食材が追加で増えます。ビルドアップ（ヘラクロス）は、ランダムな食材と、料理の大成功率アップ（大成功まで積み上がる）を反映しています。おてつだいサポートSは、チームのランダムな1匹（自分を含む）のおてつだいを即完了する想定です（即完了分は、きのみと食材の獲得のみ数えます）<br>
+  ・ おてつだいカバーS（ウインディ（ヒスイのすがた））は、チームのランダムな1匹（自分を含む）のおてつだいを、スキルレベルに応じた回数だけ即完了します（きのみ・食材のみ数えます）。さらに、対象のスキル確率に応じて「メインスキル発動可能ボーナス」が付く抽選があり、付いた場合は対象のスキルがもう1回発動する期待値を加えています。効果量は第三者の実測値で、公式の数値ではありません<br>
   ・ おてつだいブースト（ライコウ・エンテイ・スイクン）は、チーム全員のおてつだいを、チームの同タイプの異なる種類数に応じた回数だけ即完了する想定です（最大所持数を超えて貯まる分も、そのまま数えます）<br>
   ・ たくわえる（フワライド）は、「はきだす」が25%の確率で選ばれ、9回たくわえたら次は必ず「はきだす」になる前提の、1回あたりの期待エナジーで計算します<br>
   ・ バリヤード・メタモンは、チームの他のポケモンからランダムに1体のスキルをコピーする期待値で計算します（効果はバリヤード・メタモン自身のスキルレベルで計算）。コピー元が下の「含まれないスキル」だった場合は、効果なしとして扱います<br>
@@ -690,11 +736,11 @@
 
 </div>
 
-<p class="pks-footnote">豆腐メンタルパパのポケモンスリープ攻略ツール<br><span id="verStamp">ver. 2026-12-03 エナジー最適化ツール v7.19</span></p>
+<p class="pks-footnote">豆腐メンタルパパのポケモンスリープ攻略ツール<br><span id="verStamp">ver. 2026-12-08 エナジー最適化ツール v7.20</span></p>
 </div>
 
 <script src="calc.js?v=7.0"></script>
-<script src="optimizer.js?v=7.19"></script>
+<script src="optimizer.js?v=7.20"></script>
 
 </body>
 </html>
