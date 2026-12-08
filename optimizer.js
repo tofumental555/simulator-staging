@@ -17,7 +17,7 @@ const SLOT_CONFIG = [
 
 
 const TEAM_SIZE = 5;               // 編成枠は5固定
-const OPT_VERSION = "v7.19 鍋拡張の期待値の注意書きを追加（2026-12-06）";   // アップロードの確認用。コードを更新するたびに書き換える
+const OPT_VERSION = "v7.20 ヒスイウインディ対応・モード分離・備蓄の転送／書き出し（2026-12-08）";   // アップロードの確認用。コードを更新するたびに書き換える
 // 料理優先モード：食材数がこの数以上の料理を作れた食事に、ボーナス点を足して探索する（ボーナスは探索用の点で、表示するエナジーには入れない）
 const PRIO_MIN_COUNT = 95;
 const PRIO_BONUS = 1e6;
@@ -142,6 +142,11 @@ const DEFAULT_HELPSUPPORT = {  // おてつだいサポートS：チームのラ
   jp: "おてつだいサポートS", en: "Helper Boost S",
   values: [6, 7, 8, 9, 10, 11, 12]
 };
+const DEFAULT_HELPCOVER = {   // おてつだいカバーS（ウインディ（ヒスイのすがた））：ランダムな1匹のおてつだいをN回すぐに完了＋その1匹へのスキル発動ボーナスの抽選K回
+  jp: "おてつだいカバーS", en: "Helper Cover S",
+  helps: [3, 3, 4, 4, 5, 6, 7],
+  lots:  [1, 2, 2, 3, 4, 5, 6]
+};
 const DEFAULT_HEALPULSE = {   // いやしのはどう（ラティアス）：ランダムな2匹のげんき回復＋おてつだい即完了
   jp: "いやしのはどう", en: "Healing Pulse",
   heal: [6, 8, 10, 13, 17, 22],
@@ -165,6 +170,7 @@ function ensureEnergyDefaults() {
   if (!ENERGY.skillEnergy.stockpile) ENERGY.skillEnergy.stockpile = DEFAULT_STOCKPILE;
   if (!ENERGY.skillEnergy.helpBoost) ENERGY.skillEnergy.helpBoost = DEFAULT_HELPBOOST;
   if (!ENERGY.skillEnergy.helpSupport) ENERGY.skillEnergy.helpSupport = DEFAULT_HELPSUPPORT;
+  if (!ENERGY.skillEnergy.helpCover) ENERGY.skillEnergy.helpCover = DEFAULT_HELPCOVER;
   if (!ENERGY.genki.skills.healingPulse) ENERGY.genki.skills.healingPulse = DEFAULT_HEALPULSE;
 }
 
@@ -298,6 +304,7 @@ function detectSkillKind(p) {
     return "ingGet";
   }
   if (SE.cookAssist && t === SE.cookAssist[LANG]) return "assist";              // ヘラクロス
+  if (SE.helpCover && t === SE.helpCover[LANG]) return "cover";                 // ウインディ（ヒスイのすがた）
   if (SE.helpBoost && t.startsWith(SE.helpBoost.prefix)) return "boost";        // ライコウ・エンテイ・スイクン
   if (SE.stockpile && t === SE.stockpile[LANG]) return "stock";                 // フワライド
   if (SE.helpSupport && t === SE.helpSupport[LANG]) return "helpSup";           // ウインディ・エルレイドなど
@@ -346,6 +353,7 @@ function skillParams(pokemon, kind0, L, m) {
     }
     case "assist": P.val = SE.cookAssist.ing[lv7 - 1]; P.great = SE.cookAssist.greatPercent[lv7 - 1] / 100; break;
     case "helpSup": P.val = SE.helpSupport.values[lv7 - 1]; break;
+    case "cover": P.val = SE.helpCover.helps[lv7 - 1]; P.lot = SE.helpCover.lots[lv7 - 1]; break;
     case "boost": {   // おてつだいブースト：スキル名の（タイプ）で、チームの同タイプの異なる種類数を数える
       const m2 = t.match(/[(（]([^)）]+)[)）]/);
       P.boostType = m2 ? m2[1] : "";
@@ -444,7 +452,7 @@ function prepCandidate(saved, set) {
     isPot: kind === "pot" || kind === "advance", soloVal,
     name: pokemon.name, label: saved.label, pokemon, level,
     base0, ownSpeed: cnt("おてスピM") * 0.14 + cnt("おてスピS") * 0.07, otebo: cnt("おてぼ") * 0.05,
-    fr, bp, ingList, extraList, helpsUntilFull, skillRate, healMult, kind, val, heal2, bbOwn, bbOther, bbGreat, grp, approx, helps, helpsL, latiosName, extra, firstIng, great, boostType, boostRow, ingSel, skTab, capNight, perBerry,
+    fr, bp, ingList, extraList, helpsUntilFull, skillRate, healMult, kind, val, heal2, bbOwn, bbOther, bbGreat, grp, approx, helps, helpsL, latiosName, extra, firstIng, great, boostType, boostRow, ingSel, skTab, capNight, perBerry, lot: P0.lot || 0,
     category: pokemon.category, skillType: t, sl: Lraw, slEff: L, noCopy: NO_COPY_SKILLS.includes(t),
     dataMissing: pokemon.ingredientFindRate == null || pokemon.skillRate == null,
     plusMinus: PW.plusMinusGroup[LANG].includes(pokemon.name), isFav: m.isFav, isMain: m.isMain
@@ -475,6 +483,19 @@ function applySkill(P, trig, i, T, C, st, set, X) {
       for (let r = 0; r < T.length; r++) { const o = C[T[r]]; if (o.pokemon.type === P.boostType) seen.add(o.name); }
       const nH = P.boostRow[Math.min(5, Math.max(1, seen.size)) - 1];
       for (let r = 0; r < T.length; r++) X.extraH[T[r]] += trig * nH;
+      break;
+    }
+    case "cover": {  // おてつだいカバーS：ランダムな1匹（自分を含む）のおてつだいをN回すぐに完了＋その1匹にスキル発動ボーナス（1-(1-p)^抽選回数）。ボーナスで、対象のスキルを1回追加発動
+      const nT = T.length;
+      for (let r = 0; r < nT; r++) {
+        const j = T[r], w = trig / nT, cj = C[j];
+        X.extraH[j] += w * P.val;
+        if (X.inCover || !cj.kind || cj.kind === "copy") continue;   // 連鎖と、コピー役へのボーナス分は数えない
+        const pb = 1 - Math.pow(1 - Math.min(1, cj.skillRate), P.lot);
+        X.inCover = true;
+        applySkill(cj, w * pb, j, T, C, st, set, X);
+        X.inCover = false;
+      }
       break;
     }
     case "helpSup":  // おてつだいサポートS：チームのランダムな1匹（自分を含む）のおてつだいをN回すぐに完了
@@ -2235,15 +2256,19 @@ function syncCooks() {
 
 /* ===== 最適化結果の保持 ===== */
 const RESULT_KEY = "pks_opt_result_v2";   // 実績欄の形式を変えたので、旧版の保存結果は読み込まない
-function saveResult(html) { try { localStorage.setItem(RESULT_KEY, JSON.stringify({ t: Date.now(), html })); } catch (e) { /* 保存できなくても動作は続ける */ } }
+const STOCK_RESULT_KEY = "pks_stock_result_v1";   // 備蓄計算の結果（最適化計算とは別に保存）
+function saveResult(html, key) { try { localStorage.setItem(key || RESULT_KEY, JSON.stringify({ t: Date.now(), html })); } catch (e) { /* 保存できなくても動作は続ける */ } }
 function restoreResult() {
-  try {
-    const o = JSON.parse(localStorage.getItem(RESULT_KEY) || "null");
-    if (!o || !o.html) return;
-    document.getElementById("optResult").innerHTML =
-      `<p class="pks-note">前回の計算結果（${new Date(o.t).toLocaleString("ja-JP")}）を表示しています。条件を変えたら、もう一度「最適化する」を押してください。</p>` + o.html;
-    syncActuals();
-  } catch (e) { /* 何もしない */ }
+  for (const [key, id, label] of [[RESULT_KEY, "optResult", "最適化する"], [STOCK_RESULT_KEY, "stockResult", "備蓄を決める"]]) {
+    try {
+      const o = JSON.parse(localStorage.getItem(key) || "null");
+      const host = document.getElementById(id);
+      if (!o || !o.html || !host) continue;
+      host.innerHTML =
+        `<p class="pks-note">前回の計算結果（${new Date(o.t).toLocaleString("ja-JP")}）を表示しています。条件を変えたら、もう一度「${label}」を押してください。</p>` + o.html;
+    } catch (e) { /* 何もしない */ }
+  }
+  syncActuals();
 }
 
 /* ===== ①条件の保存・復元（前回の入力を次回も使う）===== */
@@ -2654,6 +2679,7 @@ function renderEnergySettings() {
   renderRecipeLvList();
   ensureRecipeBackupUI();   // レシピレベルのバックアップ用ボタンを差し込む
   ensurePriorityUI();       // 最適化の方針の選択欄を差し込む
+  ensureStockBackupUI();    // 備蓄の書き出し・読み込み欄を差し込む
   renderStockInputs();
   loadCond();
 }
@@ -2780,6 +2806,7 @@ function roleTags(c) {
   if (c.kind === "ingGet" || c.kind === "gift" || c.kind === "plus") t.push("食材ゲット");
   if (c.kind === "assist") t.push("食材ゲット＋大成功率");
   if (c.kind === "helpSup") t.push("おてつだい即完了");
+  if (c.kind === "cover") t.push("おてつだい即完了＋スキル発動ボーナス");
   if (c.kind === "boost") t.push("全員のおてつだい即完了");
   if (c.skillType === "たくわえる") t.push("たくわえる（期待値）");
   if (c.kind === "heal2") t.push("2匹回復＋おてつだい完了");
@@ -2879,7 +2906,7 @@ function renderOptResult(search, C, set, R, warnings, compact) {   // compact=tr
   const baseTotal = tlBase.sim.berryE + tlBase.sim.skillE + tlBase.dish.value;
   const gain = baseTotal > 0 ? (bestTotal / baseTotal - 1) * 100 : 0;
   let html = `<div class="pks-panel">
-    <div class="pks-panel-title">⚡ 提案結果</div>
+    <div class="pks-mode-badge opt">${compact ? "⚡ この週の提案" : "⚡ 最適化計算の結果"}</div>
     <div class="pks-surplus">
       <div class="pks-surplus-label">週間エナジー（提案どおりに進めた場合の目安）</div>
       <div class="pks-surplus-val">${fmtE(bestTotal)}</div>
@@ -2957,6 +2984,7 @@ function renderOptResult(search, C, set, R, warnings, compact) {   // compact=tr
     "食材ゲットSなどランダムな食材は期待値のため、実際の獲得数とはずれることがあります",
     "伝説・幻ポケモン（エンテイ・ライコウ・スイクン・ダークライ・クレセリア・ミュウ・ミュウツー・ラティアス・ラティオス）は、同時に編成できません。ただし、ラティアスとラティオスの2体だけは同時に編成できます",
     "ナイトメア（ダークライ）は、エナジー（エナジーチャージMの派生。フィールドボーナスあり）を得ると同時に、チームのあくタイプ以外のげんきを12下げます。マジカルフレイム（ムウマージ）は、なべ容量アップ（料理パワーアップSと同じ値）と、料理の大成功率アップ（Lv7で+5%、それ以外のレベルは料理チャンスSの半分として推定）の効果です。バリヤード・メタモンは、ナイトメア・いやしのはどう・りゅうせいぐん・サイコブレイクをコピーできません",
+    "おてつだいカバーS（ウインディ（ヒスイのすがた））は、チームのランダムな1匹（自分を含む）のおてつだいを即完了し（きのみ・食材のみ数えます）、対象のスキル確率に応じて、対象のスキルがもう1回発動する期待値を加えています。効果量は第三者の実測値で、公式の数値ではありません",
     "結果は目安です。実際のゲームとは差が出る場合があります",
     "計算バージョン：" + OPT_VERSION
   ];
@@ -2970,7 +2998,7 @@ function renderOptResult(search, C, set, R, warnings, compact) {   // compact=tr
   html += `<div class="pks-extra-item" style="margin-top:12px;">${all.map(n => "・" + esc(n)).join("<br>")}</div></div>`;
   if (compact) return { html, total: bestTotal, first: dish.P[0] >= 0 ? dish.R[dish.P[0]] : null };   // first=月曜朝の料理
   host.innerHTML = html;
-  saveResult(html); syncActuals();
+  saveResult(html, RESULT_KEY); syncActuals();
   host.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
@@ -3260,7 +3288,7 @@ function* stockGen(C, set, effort, out, genres, useMonday) {   // genres=シミ�
   out.gs = gsList; out.S = S; out.monday = mondayInfo; out.warn = warn; out.done = true;
 }
 function renderStockResult(out, C, set, warnings) {
-  const host = document.getElementById("optResult");
+  const host = document.getElementById("stockResult");
   const S = out.S, sum = S.reduce((a, b) => a + b, 0);
   let secs = "";
   const rows = [], mondayFail = [];
@@ -3275,6 +3303,8 @@ function renderStockResult(out, C, set, warnings) {
   }
   const worst = rows.reduce((a, r) => r.total < a.total ? r : a, rows[0]);
   const stockList = S.map((v, k) => [v, k]).filter(x => x[0] > 0).sort((a, b) => b[0] - a[0]).map(x => `${esc(ING_NAMES[x[1]])} ${x[0]}個`).join("、");
+  const stockObj = {}; S.forEach((v, k) => { if (v > 0) stockObj[ING_NAMES[k]] = v; });
+  const xfer = encodeURIComponent(JSON.stringify(stockObj));   // 転送ボタンに持たせる（保存した結果を復元しても使える）
   const td = "padding:4px 6px;text-align:right;color:var(--pks-text);border-bottom:1px solid rgba(169,142,232,0.12);white-space:nowrap;";
   const th = "padding:4px 6px;text-align:right;color:var(--pks-text-dim);border-bottom:1px solid var(--pks-border);white-space:nowrap;";
   const alerts = warnings.slice();
@@ -3284,12 +3314,16 @@ function renderStockResult(out, C, set, warnings) {
     alerts.push(`月曜朝に大型料理を作るには、日曜のうちに鍋容量を上げておく必要があります（日曜に料理パワーアップSなどで鍋拡張を発動し、月曜に持ち越す）。①条件の「鍋拡張：日曜に追加した食材数」に、持ち越す数を入れてください（今の設定での月曜朝のなべ容量は約${cap0}個です）。大成功率アップを持ち越す場合も、同じ欄の「料理チャンス」に入れてください`);
   }
   const alertHtml = alerts.length ? `<div class="pks-shortage" style="margin-top:0;margin-bottom:10px;"><div class="pks-shortage-label">⚠ 確認してください</div><div class="pks-shortage-item">${alerts.map(w => "・" + esc(w)).join("<br>")}</div></div>` : "";
-  let html = `<div class="pks-panel"><div class="pks-panel-title">📦 ${out.gs.length}ジャンル対応の備蓄（最悪ケース重視）</div>${alertHtml}
+  let html = `<div class="pks-panel"><div class="pks-mode-badge stock">📦 備蓄計算の結果（${out.gs.length}ジャンル対応・最悪ケース重視）</div>${alertHtml}
     <div class="pks-surplus"><div class="pks-surplus-label">選んだどのジャンルになっても確保できる週間エナジー（最悪ケース・目安）</div>
       <div class="pks-surplus-val">${fmtE(worst.total)}</div>
       <div class="pks-surplus-desc">一番低くなるのは「${esc(worst.gname)}」の週です</div></div>
     <div class="pks-result-section-title">用意する備蓄（${sum}個）</div>
     <div class="pks-extra-item">${stockList || "備蓄は使いません"}</div>
+    <button class="pks-btn-transfer" type="button" data-stock="${xfer}" onclick="transferStockToCond(this)">➡ この備蓄を①条件の備蓄欄に転送する</button>
+    <div id="stockXferMsg" class="pks-save-msg"></div>
+    <button class="pks-btn-secondary" type="button" onclick="showTab('tab_cond')" style="margin-top:0">①条件を開いて確認する →</button>
+    <p class="pks-note" style="margin:6px 0 0;">転送すると、①条件の「週末備蓄の入力方法」が「手動」になり、この備蓄が月曜の朝の手持ちとして最適化計算に使われます。</p>
     ${out.monday && out.monday.length ? `<div class="pks-result-section-title">月曜朝に作る大型料理</div><div class="pks-extra-item">${out.monday.map(m => `${esc(m.gname)}：${esc(m.label)}（食材${m.count}個）`).join("<br>")}</div>` : ""}
     <div class="pks-result-section-title">ジャンル別の週間エナジー</div>
     <div style="overflow-x:auto;"><table style="border-collapse:collapse;font-size:11px;min-width:100%;"><thead><tr><th style="${th}text-align:left;">ジャンル</th><th style="${th}">この備蓄の場合</th><th style="${th}">そのジャンル専用の備蓄なら</th><th style="${th}">差</th></tr></thead><tbody>
@@ -3299,7 +3333,7 @@ function renderStockResult(out, C, set, warnings) {
     <p class="pks-note" style="margin:6px 0 0;">各ジャンルの編成は、そのジャンル専用の備蓄で探した編成を使い、共通の備蓄で評価し直しています（編成の再探索はしていません）。備蓄の組み合わせの探索は、軽量な評価で行い、下の各ジャンルの結果は、厳しい評価で計算し直した値です（そのため、わずかにずれます）。</p></div>`;
   html += secs;
   host.innerHTML = html;
-  saveResult(html);
+  saveResult(html, STOCK_RESULT_KEY);
   host.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 // 備蓄の計算でシミュレーションするジャンルの選択（この端末に保存する）
@@ -3324,23 +3358,35 @@ function initStockGenres() {
   box.innerHTML = STOCK_GENRES.map(([g, name]) => `<label class="pks-fav" style="margin:0;"><input type="checkbox" value="${esc(g)}" ${on.includes(g) ? "checked" : ""} onchange="onStockGenreChange()"> ${esc(name)}</label>`).join("");
 }
 
+function setStockMsg(t, ok) {
+  const el = document.getElementById("stockMsg");
+  if (!el) return;
+  el.textContent = t; el.style.color = ok ? "var(--pks-green)" : "var(--pks-red)";
+}
+function setRunBusy(on) {   // 最適化・備蓄どちらかの計算中は、両方のボタンを止める
+  ["btnRun", "btnRunStock"].forEach(id => { const b = document.getElementById(id); if (b) b.disabled = !!on; });
+}
 function runStockOptimizer() {
   if (optRunning) return;
-  setOptMsg("", true);
-  if (!ENERGY) { setOptMsg("energy_data.json を読み込めていません。ページを再読み込みしてください", false); return; }
+  setStockMsg("", true);
+  if (!ENERGY) { setStockMsg("energy_data.json を読み込めていません。ページを再読み込みしてください", false); return; }
   const set = getSettings();
-  if (set.stockManual) { setOptMsg("①条件の「週末備蓄の入力方法」を「自動」にして、備蓄の総数を入れてください", false); return; }
-  if (set.stockTotal <= 0) { setOptMsg("①条件の「週末備蓄で用意できる食材の総数」を入れてください（0個では、備蓄を決められません）", false); return; }
-  if (set.stockTotal > STOCK_MAX) { setOptMsg(`週末備蓄の合計が${STOCK_MAX}個を超えています（${set.stockTotal}個）。①条件で減らしてください`, false); return; }
+  if (set.stockManual) {   // 手動入力のままでも計算できる。総数は「総数」欄、空なら手動入力の合計を使う
+    const n0 = Math.max(0, Math.floor(Number(document.getElementById("enStock")?.value) || 0));
+    const n = n0 > 0 ? n0 : stockManualSum();
+    set.stockManual = false; set.stockVec = null; set.stockN = n; set.stockTotal = n;
+  }
+  if (set.stockTotal <= 0) { setStockMsg("①条件の「週末備蓄で用意できる食材の総数」を入れてください（0個では、備蓄を決められません）", false); return; }
+  if (set.stockTotal > STOCK_MAX) { setStockMsg(`週末備蓄の合計が${STOCK_MAX}個を超えています（${set.stockTotal}個）。①条件で減らしてください`, false); return; }
   if (set.ex.mode !== "normal") {
-    if (new Set([set.ex.main, set.ex.sub1, set.ex.sub2]).size < 3) { setOptMsg("EXモードのメイン・サブのきのみは、3つとも違うタイプにしてください", false); return; }
+    if (new Set([set.ex.main, set.ex.sub1, set.ex.sub2]).size < 3) { setStockMsg("EXモードのメイン・サブのきのみは、3つとも違うタイプにしてください", false); return; }
   }
   const genres = selectedStockGenres();
-  if (genres.length < 2) { setOptMsg("シミュレーションする料理のジャンルを、2つ以上選んでください（1つだけなら、通常の「最適化する」で、今週のジャンルを選んでください）", false); return; }
+  if (genres.length < 2) { setStockMsg("シミュレーションする料理のジャンルを、2つ以上選んでください（1つだけなら、「最適化計算」で、今週のジャンルを選んでください）", false); return; }
   const saved = getSelectedSaved();
-  if (!saved.length) { setOptMsg("候補にするポケモンを選んでください", false); return; }
+  if (!saved.length) { setStockMsg("候補にするポケモンを選んでください", false); return; }
   const C = saved.map(s => prepCandidate(s, set)).filter(Boolean);
-  if (!C.length) { setOptMsg("候補のポケモンがデータにありません", false); return; }
+  if (!C.length) { setStockMsg("候補のポケモンがデータにありません", false); return; }
   const warnings = [];
   if (C.length < set.teamSize) warnings.push(`候補が${C.length}体のため、${C.length}体で編成します`);
   { const eff = maxValidTeamSize(C, set.teamSize);
@@ -3354,10 +3400,9 @@ function runStockOptimizer() {
   const useMonday = !!document.getElementById("stockMonday")?.checked;
   const gen = stockGen(C, set, effort, out, genres, useMonday);
   optRunning = true;
-  const btns = ["btnRun", "btnRunStock"].map(id => document.getElementById(id)).filter(Boolean);
-  const bar = document.getElementById("optBar"), wrap = document.getElementById("optProgress");
-  btns.forEach(b => { b.disabled = true; }); wrap.classList.remove("pks-hidden"); bar.style.width = "0%";
-  document.getElementById("optResult").innerHTML = "";
+  const bar = document.getElementById("stockBar"), wrap = document.getElementById("stockProgress");
+  setRunBusy(true); wrap.classList.remove("pks-hidden"); bar.style.width = "0%";
+  document.getElementById("stockResult").innerHTML = "";
   let lastMsg = "";
   const tick = () => {
     const t0 = performance.now();
@@ -3367,19 +3412,19 @@ function runStockOptimizer() {
         const r = gen.next();
         if (r.done) { fin = true; break; }
         bar.style.width = Math.round(r.value.p * 100) + "%";
-        if (r.value.msg !== lastMsg) { lastMsg = r.value.msg; setOptMsg(r.value.msg, true); }
+        if (r.value.msg !== lastMsg) { lastMsg = r.value.msg; setStockMsg(r.value.msg, true); }
       }
     } catch (e) {
       console.warn(e);
-      optRunning = false; btns.forEach(b => { b.disabled = false; }); wrap.classList.add("pks-hidden");
-      setOptMsg("最適化の途中でエラーが出ました", false);
+      optRunning = false; setRunBusy(false); wrap.classList.add("pks-hidden");
+      setStockMsg("備蓄の計算の途中でエラーが出ました", false);
       return;
     }
     if (!fin) { setTimeout(tick, 0); return; }
-    setOptMsg("", true);
-    optRunning = false; btns.forEach(b => { b.disabled = false; }); wrap.classList.add("pks-hidden");
+    setStockMsg("", true);
+    optRunning = false; setRunBusy(false); wrap.classList.add("pks-hidden");
     try { renderStockResult(out, C, set, warnings.concat(out.warn || [])); }
-    catch (e) { console.warn(e); setOptMsg("結果の表示でエラーが出ました", false); }
+    catch (e) { console.warn(e); setStockMsg("結果の表示でエラーが出ました", false); }
   };
   setTimeout(tick, 20);
 }
@@ -3427,7 +3472,7 @@ function runOptimizer() {
   const search = { done: false };
   const gen = (set.scope === "both" ? bothGen : fullGen)(C, set, R, effort, search);
   optRunning = true;
-  const btn = document.getElementById("btnRun"), bar = document.getElementById("optBar"), wrap = document.getElementById("optProgress");
+  const btn = { set disabled(v) { setRunBusy(v); } }, bar = document.getElementById("optBar"), wrap = document.getElementById("optProgress");
   btn.disabled = true; wrap.classList.remove("pks-hidden"); bar.style.width = "0%";
   document.getElementById("optResult").innerHTML = "";
   let lastMsg = "";
@@ -3456,6 +3501,147 @@ function runOptimizer() {
     catch (e) { console.warn(e); setOptMsg("結果の表示でエラーが出ました", false); }
   };
   setTimeout(tick, 20);
+}
+
+/* ===== 備蓄の手動入力欄：反映・転送・書き出し・読み込み ===== */
+function applyStockVec(vec) {   // 手動入力にして、食材ごとの個数を欄に入れる
+  const sel = document.getElementById("enStockInput");
+  if (sel) sel.value = "manual";
+  onStockInputChange();
+  for (let k = 0; k < KN; k++) {
+    const el = document.getElementById("stk_" + k);
+    if (el) el.value = Math.max(0, Math.floor(Number(vec[k]) || 0));
+  }
+  updateStockTotal();
+  saveCond();
+}
+function transferStockToCond(btn) {   // 備蓄計算の結果 → ①条件の備蓄欄
+  let obj;
+  try { obj = JSON.parse(decodeURIComponent(btn.dataset.stock || "")); } catch (e) { obj = null; }
+  if (!obj || typeof obj !== "object") { showMsg("stockXferMsg", "転送するデータを読み取れませんでした。もう一度「備蓄を決める」を押してください", false, 8000); return; }
+  const vec = new Array(KN).fill(0);
+  let unknown = 0;
+  for (const [n, v] of Object.entries(obj)) {
+    const idx = ING_BY_LANG[PKS.normName(n)];
+    if (idx === undefined) { unknown++; continue; }
+    vec[idx] += Math.max(0, Math.floor(Number(v) || 0));
+  }
+  const sum = vec.reduce((a, b) => a + b, 0);
+  if (sum > STOCK_MAX) { showMsg("stockXferMsg", `合計が${STOCK_MAX}個を超えているため、転送できません（${sum}個）`, false, 8000); return; }
+  applyStockVec(vec);
+  showMsg("stockXferMsg", `備蓄${sum}個を、①条件の備蓄欄（手動入力）に転送しました` + (unknown ? `（データにない食材${unknown}種はスキップ）` : ""), true, 12000);
+}
+
+function ensureStockBackupUI() {
+  if (document.getElementById("stockBkBox")) return;
+  const anchor = document.getElementById("stockManualBox") || document.getElementById("enStockInput")?.closest(".field");
+  if (!anchor) return;
+  const box = document.createElement("div");
+  box.id = "stockBkBox";
+  box.className = "field";
+  box.style.marginTop = "10px";
+  box.innerHTML = `
+    <label>週末備蓄のバックアップ（手動入力の内容）</label>
+    <div class="pks-row2">
+      <button class="pks-btn-secondary" type="button" onclick="stockExportDownload()" style="margin-top:0">ファイルに書き出す</button>
+      <button class="pks-btn-secondary" type="button" onclick="stockExportCopy()" style="margin-top:0">JSONをコピーする</button>
+    </div>
+    <textarea id="stockExportText" class="pks-hidden" rows="5" readonly style="width:100%;margin-top:6px;"></textarea>
+    <label style="margin-top:10px;">読み込み（入力方法が「手動」になり、現在の個数は上書きされます）</label>
+    <input type="file" accept=".json,application/json" onchange="stockImportFile(this)">
+    <textarea id="stockImportText" rows="3" placeholder="JSONを貼り付け" style="width:100%;margin-top:6px;"></textarea>
+    <button class="pks-btn-secondary" type="button" onclick="stockImportTextarea()">貼り付けたJSONを読み込む</button>
+    <div class="pks-save-msg" id="stockBkMsg"></div>`;
+  anchor.insertAdjacentElement("afterend", box);
+}
+function buildStockJSON() {
+  const stock = {}; let total = 0;
+  ING_NAMES.forEach((n, k) => {
+    const v = Math.max(0, Math.floor(Number(document.getElementById("stk_" + k)?.value) || 0));
+    if (v > 0) { stock[n] = v; total += v; }
+  });
+  return { total, json: JSON.stringify({ app: "pokesleep-energy-optimizer", type: "stock", version: 1, exportedAt: new Date().toISOString(), total, stock }, null, 2) };
+}
+function stockExportDownload() {
+  const b = buildStockJSON();
+  if (b.total <= 0) { showMsg("stockBkMsg", "書き出す備蓄がありません（手動入力の個数がすべて0です）", false); return; }
+  try {
+    const blob = new Blob([b.json], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const ymd = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+    a.href = url;
+    a.download = `pokesleep_stock_${ymd}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showMsg("stockBkMsg", "ファイルを書き出しました。保存されない場合は「JSONをコピーする」をお試しください", true, 7000);
+  } catch (e) {
+    console.warn(e);
+    showMsg("stockBkMsg", "ファイルの書き出しに失敗しました。「JSONをコピーする」をお試しください", false, 7000);
+  }
+}
+async function stockExportCopy() {
+  const b = buildStockJSON();
+  if (b.total <= 0) { showMsg("stockBkMsg", "コピーする備蓄がありません（手動入力の個数がすべて0です）", false); return; }
+  const ta = document.getElementById("stockExportText");
+  try {
+    await navigator.clipboard.writeText(b.json);
+    showMsg("stockBkMsg", "JSONをコピーしました。メモ帳などに貼り付けて保管してください", true, 7000);
+  } catch (e) {
+    if (ta) { ta.value = b.json; ta.classList.remove("pks-hidden"); ta.focus(); ta.select(); }
+    showMsg("stockBkMsg", "自動コピーできませんでした。下のテキストを全選択してコピーしてください", false, 9000);
+  }
+}
+function stockImportText(text) {
+  let o;
+  try { o = JSON.parse(text); }
+  catch (e) { showMsg("stockBkMsg", "JSONとして読み込めませんでした。内容をご確認ください", false, 7000); return false; }
+  const src = (o && typeof o === "object" && !Array.isArray(o) && o.stock && typeof o.stock === "object" && !Array.isArray(o.stock)) ? o.stock : null;
+  if (!src) { showMsg("stockBkMsg", "対応していない形式のデータです", false, 7000); return false; }
+  const vec = new Array(KN).fill(0);
+  let unknown = 0;
+  for (const [k0, v] of Object.entries(src)) {
+    const idx = ING_BY_LANG[PKS.normName(k0)];
+    if (idx === undefined) { unknown++; continue; }
+    vec[idx] += Math.max(0, Math.floor(Number(v) || 0));
+  }
+  const sum = vec.reduce((a, b) => a + b, 0);
+  if (sum > STOCK_MAX) { showMsg("stockBkMsg", `合計が${STOCK_MAX}個を超えているため、読み込めません（${sum}個）`, false, 8000); return false; }
+  applyStockVec(vec);
+  showMsg("stockBkMsg", `備蓄${sum}個を読み込みました` + (unknown ? `／データにない食材${unknown}種はスキップ` : ""), true, 9000);
+  return true;
+}
+function stockImportFile(input) {
+  const f = input.files && input.files[0];
+  if (!f) return;
+  if (f.size > 1024 * 1024) { showMsg("stockBkMsg", "ファイルが大きすぎます（1MBまで）", false); input.value = ""; return; }
+  const reader = new FileReader();
+  reader.onload = () => { stockImportText(String(reader.result)); input.value = ""; };
+  reader.onerror = () => { showMsg("stockBkMsg", "ファイルを読み込めませんでした", false); input.value = ""; };
+  reader.readAsText(f);
+}
+function stockImportTextarea() {
+  const ta = document.getElementById("stockImportText");
+  const text = (ta?.value || "").trim();
+  if (!text) { showMsg("stockBkMsg", "JSONを貼り付けてください", false); return; }
+  if (stockImportText(text) && ta) ta.value = "";
+}
+
+/* ===== 「最適化計算」と「備蓄計算」の切り替え ===== */
+const MODE_KEY = "pks_opt_mode_v1";
+function showMode(m) {
+  ["opt", "stock"].forEach(k => {
+    document.getElementById("mode_" + k)?.classList.toggle("pks-hidden", k !== m);
+    document.querySelector('.pks-modebtn[data-mode="' + k + '"]')?.classList.toggle("active", k === m);
+  });
+  try { localStorage.setItem(MODE_KEY, m); } catch (e) { /* 保存できなくても動作は続ける */ }
+}
+function initModes() {
+  let m = "opt";
+  try { const t = localStorage.getItem(MODE_KEY); if (t === "opt" || t === "stock") m = t; } catch (e) { /* 何もしない */ }
+  showMode(m);
 }
 
 /* ===== 起動 ===== */
@@ -3536,4 +3722,5 @@ function showVersionBadge() {
 showVersionBadge();
 initStockGenres();
 initTabs();
+initModes();
 loadDB();
