@@ -413,7 +413,7 @@
     .pks-rlv-row input { width:64px; flex-shrink:0; padding:5px 8px; text-align:right; }
     /* ===== v5 タブ ===== */
     .pks-tabs { display:flex; gap:6px; position:sticky; top:0; z-index:20; padding:8px 0 10px; margin-bottom:12px; background:linear-gradient(180deg, rgba(22,16,41,0.96) 70%, rgba(22,16,41,0)); }
-    .pks-tabbtn { flex:1; font-family:'Zen Maru Gothic',sans-serif; font-size:12px; font-weight:800; padding:9px 2px; border-radius:11px; cursor:pointer;
+    .pks-tabbtn { flex:1; font-family:'Zen Maru Gothic',sans-serif; font-size:11px; font-weight:800; padding:9px 1px; border-radius:11px; cursor:pointer;
       color:var(--pks-text-dim); background:rgba(169,142,232,0.08); border:1.5px solid var(--pks-border); touch-action:manipulation; }
     .pks-tabbtn.active { color:var(--pks-text); background:linear-gradient(135deg, var(--pks-night-panel), var(--pks-night-panel-2)); border-color:var(--pks-purple); }
 
@@ -435,6 +435,9 @@
     .pks-btn-transfer { width:100%; font-family:'Zen Maru Gothic',sans-serif; font-size:13px; font-weight:900; color:#10281d;
       background:linear-gradient(135deg, #7fd9a8 0%, #4fbf8a 100%); border:none; border-radius:12px; padding:12px; cursor:pointer; margin-top:10px; display:block; touch-action:manipulation; }
     #stockBar { background:linear-gradient(90deg, #4fbf8a, #7fd9a8); }
+    /* ===== v7.21 週の記録 ===== */
+    .pks-details { margin-top:12px; }
+    .pks-details > summary { cursor:pointer; font-size:12px; font-weight:800; color:var(--pks-star-soft); padding:8px 0; }
 </style>
 </head>
 <body>
@@ -452,6 +455,7 @@
     <button class="pks-tabbtn" type="button" data-tab="tab_cond" onclick="showTab('tab_cond')">① 条件</button>
     <button class="pks-tabbtn" type="button" data-tab="tab_poke" onclick="showTab('tab_poke')">② ポケモン</button>
     <button class="pks-tabbtn" type="button" data-tab="tab_run" onclick="showTab('tab_run')">③ 最適化</button>
+    <button class="pks-tabbtn" type="button" data-tab="tab_record" onclick="showTab('tab_record')">④ 実績</button>
     <button class="pks-tabbtn" type="button" data-tab="tab_info" onclick="showTab('tab_info')">説明</button>
   </div>
 
@@ -475,7 +479,7 @@
   </div>
   <div style="display:flex;align-items:center;justify-content:space-between;margin-top:14px;">
     <div><div style="font-size:13px;font-weight:700;color:var(--pks-text);">鍋拡張の交代ルールを使う</div>
-      <div style="font-size:11px;color:var(--pks-text-dim);margin-top:2px;">起きている時間帯で、ごはんに必要な鍋拡張がたまったら、鍋拡張のポケモンを別のポケモンと交代する前提で計算します（睡眠中は、毎分タップがONのときだけ交代します。エナジーが上がるときだけ採用）</div></div>
+      <div style="font-size:11px;color:var(--pks-text-dim);margin-top:2px;">起きている時間帯で、ごはんに必要な鍋拡張がたまったら、スキルとくいの鍋拡張ポケモンを別のポケモンと交代する前提で計算します（きのみ・食材とくいは交代しません。睡眠中は、毎分タップがONのときだけ交代します。エナジーが上がるときだけ採用）</div></div>
     <div class="pks-toggle-wrap on" onclick="togglePotSwap()" id="potSwapToggleWrap"><div class="pks-toggle"></div></div>
   </div>
 </div>
@@ -683,6 +687,7 @@
     <div id="optProgress" class="pks-progress pks-hidden"><div id="optBar"></div></div>
     <div id="optMsg" class="pks-save-msg"></div>
   </div>
+  <div id="optSaveBox"></div>
   <div id="optResult"></div>
 </div>
 
@@ -703,6 +708,30 @@
   <div id="stockResult"></div>
 </div>
 
+</div>
+
+<div class="pks-tab pks-hidden" id="tab_record">
+<div class="pks-panel">
+  <div class="pks-panel-title">📒 週の記録（計画と実績）</div>
+  <p class="pks-note">③の最適化計算の結果を「週」として保存すると、その週の計画と、毎日の実績（累計エナジー・作った料理・大成功）を記録できます。実績は、シミュレーションとは別に保存されるので、記録を残したまま、次の週の編成を何度でも計算できます。データはこの端末のブラウザ内に保存されます（下の「書き出し」でバックアップしてください）。</p>
+  <div id="weekPanel"></div>
+</div>
+
+<div class="pks-panel">
+  <div class="pks-panel-title">🗂 週の記録のバックアップ</div>
+  <p class="pks-note">保存した週（計画・実績・計画の詳細）を、まとめて書き出し・読み込みできます。読み込みは「追加」で、同じ週はスキップされます。保存できる週は20週までです。</p>
+  <div class="pks-row2">
+    <button class="pks-btn-secondary" type="button" onclick="weeksExportDownload()" style="margin-top:0">ファイルに書き出す</button>
+    <button class="pks-btn-secondary" type="button" onclick="weeksExportCopy()" style="margin-top:0">JSONをコピーする</button>
+  </div>
+  <textarea id="weekExportText" class="pks-hidden" rows="5" readonly style="width:100%;margin-top:6px;"></textarea>
+  <div class="field" style="margin-top:10px;"><label for="weekImportFile">JSONファイルを選ぶ</label>
+    <input type="file" id="weekImportFile" accept=".json,application/json" onchange="weeksImportFile(this)" style="width:100%;font-size:12px;color:var(--pks-text-dim);"></div>
+  <div class="field"><label for="weekImportText">またはJSONを貼り付ける</label>
+    <textarea id="weekImportText" rows="3" placeholder='{"app":"pokesleep-energy-optimizer","type":"weeks", ...}'></textarea></div>
+  <button class="pks-btn-secondary" type="button" onclick="weeksImportTextarea()" style="margin-top:0">貼り付けた内容を読み込む</button>
+  <div id="weekBkMsg" class="pks-save-msg"></div>
+</div>
 </div>
 
 <div class="pks-tab pks-hidden" id="tab_info">
@@ -731,16 +760,27 @@
   <div style="margin:0 0 8px 12px;color:var(--pks-star);font-weight:700;">※ ゆびをふる（ピクシー・トゲキッス）・オールマイティー（ミュウ。メインスキルを別のスキルに選んだ場合は、そのスキルで計算）・きのみゾーン（サイコブレイク・ミュウツー）は、仕様を調査中のため、現在エナジー計算に含まれていません。これらのポケモンは実際より弱く評価されます。</div>
   ・ 伝説・幻ポケモン（エンテイ・ライコウ・スイクン・ダークライ・クレセリア・ミュウ・ミュウツー・ラティアス・ラティオス）は同時に編成できません。ただし、ラティアスとラティオスの2体だけは同時に編成できます<br>
   ・ ナイトメア（ダークライ）は、エナジーを得る代わりに、チームのあくタイプ以外のげんきを12下げます。マジカルフレイム（ムウマージ）は、なべ容量アップと料理の大成功率アップの複合スキルです。バリヤード・メタモンは、ナイトメア・いやしのはどう・りゅうせいぐん・サイコブレイクをコピーできません<br>
+  ・ 鍋拡張の交代ルールは、スキルとくいの鍋拡張ポケモン（料理パワーアップS・マジカルフレイム）だけが対象です。きのみ・食材とくいのポケモンは、きのみ・食材を集める役として編成しているので、交代させません<br>
   ・ 結果は目安です。実際のゲームとは差が出る場合があります
 </div>
 
+<div class="pks-panel" style="font-size:12px;color:var(--pks-text-dim);line-height:1.85;">
+  <div style="font-size:12.5px;font-weight:800;color:var(--pks-star-soft);margin-bottom:8px;">📊 アクセス解析・広告について</div>
+  ・ このツールでは、利用状況の把握のため、Google LLC の「Google アナリティクス」を使うことがあります。閲覧したページや、「最適化を実行した」などの操作の回数、ブラウザや端末の種類などの情報が、Cookie などを通じて、Google に送信されます<br>
+  ・ 保存したポケモン・備蓄・実績などのデータは、この端末のブラウザ内にだけ保存され、運営者や Google には送信されません<br>
+  ・ ページ上部の広告は、Google AdSense によって配信されます。広告の配信のために、Cookie などが使われることがあります<br>
+  ・ ブラウザの設定で、Cookie の保存を拒否したり、「トラッキング拒否（Do Not Track）」を有効にしたりすると、アクセス解析のデータは送信されません（Do Not Track が有効なときは、このツールはアクセス解析を読み込みません）<br>
+  ・ Google がデータをどのように使うかは、<a href="https://policies.google.com/technologies/partner-sites?hl=ja" style="color:var(--pks-star);">Google のポリシー</a>をご確認ください
 </div>
 
-<p class="pks-footnote">豆腐メンタルパパのポケモンスリープ攻略ツール<br><span id="verStamp">ver. 2026-12-08 エナジー最適化ツール v7.20</span></p>
 </div>
 
+<p class="pks-footnote">豆腐メンタルパパのポケモンスリープ攻略ツール<br><span id="verStamp">ver. 2026-12-09 エナジー最適化ツール v7.21</span></p>
+</div>
+
+<script src="analytics.js?v=1"></script>
 <script src="calc.js?v=7.0"></script>
-<script src="optimizer.js?v=7.20"></script>
+<script src="optimizer.js?v=7.21"></script>
 
 </body>
 </html>
