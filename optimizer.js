@@ -17,7 +17,7 @@ const SLOT_CONFIG = [
 
 
 const TEAM_SIZE = 5;               // 編成枠は5固定
-const OPT_VERSION = "v7.20 ヒスイウインディ対応・モード分離・備蓄の転送／書き出し（2026-12-08）";   // アップロードの確認用。コードを更新するたびに書き換える
+const OPT_VERSION = "v7.21 鍋拡張の交代はスキルとくいのみ・週の記録（実績の保存）・アクセス解析（2026-12-09）";   // アップロードの確認用。コードを更新するたびに書き換える
 // 料理優先モード：食材数がこの数以上の料理を作れた食事に、ボーナス点を足して探索する（ボーナスは探索用の点で、表示するエナジーには入れない）
 const PRIO_MIN_COUNT = 95;
 const PRIO_BONUS = 1e6;
@@ -450,6 +450,7 @@ function prepCandidate(saved, set) {
   const soloVal = hph * ((1 - fr) * bp * perBerry + fr * ingList.reduce((a, x) => a + x[1] * ING_BASE[x[0]], 0));
   return {
     isPot: kind === "pot" || kind === "advance", soloVal,
+    potSwappable: (kind === "pot" || kind === "advance") && pokemon.category === "スキル",   // 鍋拡張の交代の対象は、スキルとくいだけ（きのみ・食材とくいは、きのみ・食材を集めるために編成しているので、交代させない）
     name: pokemon.name, label: saved.label, pokemon, level,
     base0, ownSpeed: cnt("おてスピM") * 0.14 + cnt("おてスピS") * 0.07, otebo: cnt("おてぼ") * 0.05,
     fr, bp, ingList, extraList, helpsUntilFull, skillRate, healMult, kind, val, heal2, bbOwn, bbOther, bbGreat, grp, approx, helps, helpsL, latiosName, extra, firstIng, great, boostType, boostRow, ingSel, skTab, capNight, perBerry, lot: P0.lot || 0,
@@ -609,7 +610,7 @@ function simulate(sched, C, set, track, opts) {
       let T2 = T;
       for (let q = 0; q < T.length; q++) {
         const i = T[q];
-        if (!C[i].isPot) continue;
+        if (!C[i].potSwappable) continue;
         const key = st.d + "_" + st.bi + "_" + i;
         if (!reached && !retiredBlk.has(key)) continue;
         let sub = -1;
@@ -1148,7 +1149,7 @@ function potTargets(P, R, set) {
 }
 function potSwapRefine(sched, C, set, R, tl0) {
   const used = new Set(); for (const blk of sched) for (const i of blk) used.add(i);
-  if (![...used].some(i => C[i].isPot)) return null;
+  if (![...used].some(i => C[i].potSwappable)) return null;
   const subOrder = C.map((c, i) => i).filter(i => !C[i].isPot).sort((a, b) => C[b].soloVal - C[a].soloVal);
   if (!subOrder.length) return null;
   const total = tl => tl.sim.berryE + tl.sim.skillE + tl.dish.value;
@@ -2023,6 +2024,7 @@ function showTab(id) {
   document.querySelectorAll(".pks-tab").forEach(el => el.classList.toggle("pks-hidden", el.id !== id));
   document.querySelectorAll(".pks-tabbtn").forEach(b => b.classList.toggle("active", b.dataset.tab === id));
   try { localStorage.setItem(TAB_KEY, id); } catch (e) { /* 保存できなくても動作は続ける */ }
+  if (id === "tab_record") renderWeekTab();
   window.scrollTo({ top: 0 });
 }
 function initTabs() {
@@ -2096,34 +2098,173 @@ function withStock(sup, set) {
   return o;
 }
 
-/* ===== 曜日ごとのエナジーと実績 ===== */
-// 実績は「その日が終わった時点の累計」を入力する。その日のエナジーは、当日の累計 − 前日の累計で自動計算する
-const ACT_KEY = "pks_opt_actual_v2";   // 旧版（v1）は「その日の値」を保存していたので、別のキーにした
-const COOK_KEY = "pks_opt_cooks_v1";   // 実際に作った料理（食事21回分。レシピ名。"__none__"=作らなかった）
-function loadActuals() { try { const a = JSON.parse(localStorage.getItem(ACT_KEY) || "[]"); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
-function loadCooks() { try { const a = JSON.parse(localStorage.getItem(COOK_KEY) || "[]"); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
-// 料理の選択肢は、今回の計算で使うレシピ（条件①で選んだジャンルだけ）に絞る
-function cookOptionsHtml(RR) {
+/* ===== 週の記録（保存した計画と、実績） ===== */
+// 最適化計算の結果を「週」として保存し、その週の実績（毎日の累計エナジー・作った料理・大成功）を、シミュレーションとは別に記録する。
+// 計算をやり直しても、保存した週の実績は消えない。データはこの端末のブラウザに保存される（④実績タブから、書き出し・読み込みできる）
+const WEEKS_KEY = "pks_opt_weeks_v1";
+const WEEK_ACTIVE_KEY = "pks_opt_week_active_v1";
+const WEEK_HTML_PREFIX = "pks_opt_weekhtml_";
+const LEGACY_MIGRATED_KEY = "pks_opt_legacy_migrated_v1";
+const WEEKS_MAX = 20;
+let weeks = [];          // [{id, name, savedAt, plan:{total, dayTot[7], meals[21]({jp,label}|null), genre}, actual:{act[], cooks[], great[]}}]
+let activeWeekId = null;
+let pendingDeleteWeek = false;
+let lastOptPlan = null, lastOptHtml = "";   // 直近の最適化計算の結果（「この結果を保存」で使う）
+
+// アクセス解析（analytics.js が読み込まれているときだけ送る。個人情報や、保存したポケモンの中身は送らない）
+function track(name, params) { try { if (window.trackEvent) window.trackEvent(name, params); } catch (e) { /* 何もしない */ } }
+
+function newWeekId() { return "w" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+function defaultWeekName() { const d = new Date(); return `${d.getMonth() + 1}/${d.getDate()}の週`; }
+function sanitizeWeek(w) {
+  if (!w || typeof w !== "object" || typeof w.id !== "string" || !w.id) return null;
+  const p = w.plan && typeof w.plan === "object" ? w.plan : {};
+  const a = w.actual && typeof w.actual === "object" ? w.actual : {};
+  const arr = (x, n) => Array.isArray(x) ? x.slice(0, n) : [];
+  const meals = Array.from({ length: 21 }, (_, m) => {
+    const x = Array.isArray(p.meals) ? p.meals[m] : null;
+    return x && typeof x.jp === "string" ? { jp: PKS.normName(x.jp), label: String(x.label || x.jp) } : null;
+  });
+  return {
+    id: w.id.slice(0, 40), name: String(w.name || "無題の週").slice(0, 30), savedAt: Number(w.savedAt) || Date.now(),
+    plan: { total: Number(p.total) || 0, dayTot: Array.from({ length: 7 }, (_, d) => Number(p.dayTot && p.dayTot[d]) || 0), meals, genre: typeof p.genre === "string" ? p.genre : "" },
+    actual: { act: arr(a.act, 7), cooks: arr(a.cooks, 21), great: arr(a.great, 21) }
+  };
+}
+function loadWeeks() {
+  weeks = [];
+  try { const o = JSON.parse(localStorage.getItem(WEEKS_KEY) || "[]"); if (Array.isArray(o)) weeks = o.map(sanitizeWeek).filter(Boolean); } catch (e) { weeks = []; }
+  try { activeWeekId = localStorage.getItem(WEEK_ACTIVE_KEY) || null; } catch (e) { activeWeekId = null; }
+  if (!weeks.some(w => w.id === activeWeekId)) activeWeekId = weeks.length ? weeks[0].id : null;
+}
+function persistWeeks() {
+  try {
+    localStorage.setItem(WEEKS_KEY, JSON.stringify(weeks));
+    if (activeWeekId) localStorage.setItem(WEEK_ACTIVE_KEY, activeWeekId);
+    return true;
+  } catch (e) { return false; }
+}
+function activeWeek() { return weeks.find(w => w.id === activeWeekId) || null; }
+function weekHtmlGet(id) { try { return localStorage.getItem(WEEK_HTML_PREFIX + id) || ""; } catch (e) { return ""; } }
+function weekHtmlSet(id, html) { try { localStorage.setItem(WEEK_HTML_PREFIX + id, html); return true; } catch (e) { return false; } }
+function weekHtmlDel(id) { try { localStorage.removeItem(WEEK_HTML_PREFIX + id); } catch (e) { /* 何もしない */ } }
+// 読み込んだファイルのHTMLから、スクリプトやイベント属性を取り除く
+function cleanSavedHtml(html) {
+  try {
+    const doc = new DOMParser().parseFromString(String(html), "text/html");
+    doc.querySelectorAll("script,iframe,object,embed,link,meta,base,form").forEach(el => el.remove());
+    doc.body.querySelectorAll("*").forEach(el => {
+      for (const at of [...el.attributes]) {
+        if (/^on/i.test(at.name) || /^\s*javascript:/i.test(at.value)) el.removeAttribute(at.name);
+      }
+    });
+    return doc.body.innerHTML;
+  } catch (e) { return ""; }
+}
+
+// 旧形式（1回分だけ保存していた実績）を、「移行した実績」という週として取り込む（1回だけ）
+function migrateLegacyActuals() {
+  try { if (localStorage.getItem(LEGACY_MIGRATED_KEY)) return; localStorage.setItem(LEGACY_MIGRATED_KEY, "1"); } catch (e) { return; }
+  if (weeks.length) return;
+  const rd = k => { try { const a = JSON.parse(localStorage.getItem(k) || "[]"); return Array.isArray(a) ? a : []; } catch (e) { return []; } };
+  const act = rd("pks_opt_actual_v2"), cooks = rd("pks_opt_cooks_v1"), great = rd("pks_opt_great_v1");
+  const has = act.some(v => v !== "" && v != null) || cooks.some(v => v) || great.some(v => v);
+  if (!has) return;
+  const dayTot = new Array(7).fill(0), meals = new Array(21).fill(null);
+  try {   // 旧形式の最後の結果から、予測の累計と予定の料理を読み取る
+    const o = JSON.parse(localStorage.getItem("pks_opt_result_v2") || "null");
+    if (o && o.html) {
+      const doc = new DOMParser().parseFromString(o.html, "text/html");
+      let prev = 0;
+      doc.querySelectorAll("#dailyTbl tbody tr").forEach((tr, d) => { const c = Number(tr.dataset.cum) || 0; if (d < 7) dayTot[d] = c - prev; prev = c; });
+      doc.querySelectorAll("#cookTbl .cookHint").forEach((h, m) => { if (m < 21 && h.dataset.plan) meals[m] = { jp: h.dataset.plan, label: h.dataset.planLabel || h.dataset.plan }; });
+    }
+  } catch (e) { /* 読み取れなくても、実績だけ移す */ }
+  const w = sanitizeWeek({ id: newWeekId(), name: "移行した実績（旧形式）", savedAt: Date.now(), plan: { total: dayTot.reduce((a, b) => a + b, 0), dayTot, meals, genre: "" }, actual: { act, cooks, great } });
+  if (!w) return;
+  weeks.unshift(w); activeWeekId = w.id; persistWeeks();
+}
+
+/* --- 結果の保存（③最適化計算の結果の上に表示する）--- */
+function renderSaveBox() {
+  const box = document.getElementById("optSaveBox");
+  if (!box) return;
+  if (!lastOptPlan) { box.innerHTML = ""; return; }
+  const opts = weeks.map(w => `<option value="${esc(w.id)}"${w.id === activeWeekId ? " selected" : ""}>${esc(w.name)}</option>`).join("");
+  box.innerHTML = `<div class="pks-panel pks-mode-opt">
+    <div class="pks-mode-badge opt">💾 この結果を保存</div>
+    <p class="pks-note" style="margin-bottom:8px;">週間エナジー ${fmtE(lastOptPlan.total)} の計画を「週」として保存します。保存した週には、④実績タブで実績を記録できます。保存したあとに最適化をやり直しても、実績は消えません。</p>
+    <div class="field"><label for="weekNameInput">週の名前</label><input type="text" id="weekNameInput" maxlength="30" value="${esc(defaultWeekName())}"></div>
+    <button class="pks-btn-primary" type="button" onclick="saveWeekFromResult('new')" style="margin-top:0">💾 新しい週として保存</button>
+    ${weeks.length ? `<div class="field" style="margin-top:12px;"><label for="weekReplaceSel">いまの結果で計画を置き換える週（実績は残します）</label>
+      <div class="pks-sw"><select id="weekReplaceSel">${opts}</select></div></div>
+      <button class="pks-btn-secondary" type="button" onclick="saveWeekFromResult('replace')" style="margin-top:0">🔁 選んだ週の計画を置き換える</button>` : ""}
+    <div id="weekSaveMsg" class="pks-save-msg"></div></div>`;
+}
+function saveWeekFromResult(mode) {
+  if (!lastOptPlan) { showMsg("weekSaveMsg", "保存する結果がありません。先に「最適化する」を押してください", false); return; }
+  const name = (document.getElementById("weekNameInput")?.value || "").trim().slice(0, 30) || defaultWeekName();
+  const plan = JSON.parse(JSON.stringify(lastOptPlan));
+  let w, msg;
+  if (mode === "replace") {
+    const id = document.getElementById("weekReplaceSel")?.value;
+    w = weeks.find(x => x.id === id);
+    if (!w) { showMsg("weekSaveMsg", "置き換える週を選んでください", false); return; }
+    w.plan = sanitizeWeek({ id: w.id, plan }).plan;
+    w.savedAt = Date.now();
+    msg = `「${w.name}」の計画を置き換えました（実績はそのままです）`;
+  } else {
+    if (weeks.length >= WEEKS_MAX) { showMsg("weekSaveMsg", `保存できるのは${WEEKS_MAX}週までです。④実績タブで、不要な週を削除してください`, false, 8000); return; }
+    w = sanitizeWeek({ id: newWeekId(), name, savedAt: Date.now(), plan, actual: {} });
+    weeks.unshift(w);
+    msg = `「${w.name}」として保存しました。④実績タブで実績を記録できます`;
+  }
+  activeWeekId = w.id;
+  pendingDeleteWeek = false;
+  const okHtml = weekHtmlSet(w.id, lastOptHtml);
+  const ok = persistWeeks();
+  renderSaveBox();
+  renderWeekTab();
+  track("week_save", { mode });
+  showMsg("weekSaveMsg", ok ? (okHtml ? msg : msg + "（計画の詳細は、容量不足で保存できませんでした）") : "この端末に保存できませんでした（ブラウザの設定を確認してください）。④実績タブで書き出してください", ok, 9000);
+}
+
+/* --- ④実績タブ --- */
+function loadActuals() { const w = activeWeek(); return w ? w.actual.act : []; }
+function loadCooks() { const w = activeWeek(); return w ? w.actual.cooks : []; }
+function loadGreat() { const w = activeWeek(); return w ? w.actual.great : []; }
+// 料理の選択肢は、その週のジャンルのレシピだけに絞る（ジャンル指定なしなら全レシピ）
+function cookOptionsHtml(genre) {
   const genres = [["カレー", "カレー・シチュー"], ["サラダ", "サラダ"], ["デザート", "デザート・ドリンク"]];
-  const list = (RR && RR.length) ? RR : RECIPES;
+  const list = genre ? RECIPES.filter(r => r.genre === genre) : RECIPES;
   return `<option value="">未記録</option><option value="__none__">作らなかった</option>` + genres.map(([g, name]) => {
     const rs = list.filter(r => r.genre === g).sort((a, b) => b.count - a.count);
     return rs.length ? `<optgroup label="${esc(name)}">${rs.map(r => `<option value="${esc(r.jp)}">${esc(r.label)}（${r.count}個）</option>`).join("")}</optgroup>` : "";
   }).join("");
 }
-function dailyHtml(dayTot, P, RR) {
+// 最適化計算の結果に出す、曜日ごとの予測だけの表（実績は④実績タブで記録する）
+function dailyPredHtml(dayTot) {
   let cum = 0;
   const th = "padding:4px 6px;text-align:right;color:var(--pks-text-dim);border-bottom:1px solid var(--pks-border);white-space:nowrap;";
   const td = "padding:4px 6px;text-align:right;color:var(--pks-text);border-bottom:1px solid rgba(169,142,232,0.12);white-space:nowrap;";
-  const rows = dayTot.map((v, d) => {
+  const rows = dayTot.map((v, d) => { cum += v; return `<tr><td style="${td}text-align:left;">${DAY_NAMES[d]}</td><td style="${td}">${fmtE(v)}</td><td style="${td}font-weight:700;">${fmtE(cum)}</td></tr>`; }).join("");
+  return `<div class="pks-result-section-title">曜日ごとのエナジー（予測）</div>
+    <div style="overflow-x:auto;"><table style="border-collapse:collapse;font-size:11px;min-width:100%;"><thead><tr><th style="${th}text-align:left;">曜日</th><th style="${th}">その日</th><th style="${th}">累計</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="pks-note" style="margin:6px 0 0;">実績を記録するには、上の「この結果を保存」で週として保存し、④実績タブで入力してください。</p>`;
+}
+function weekDailyHtml(w) {
+  let cum = 0;
+  const th = "padding:4px 6px;text-align:right;color:var(--pks-text-dim);border-bottom:1px solid var(--pks-border);white-space:nowrap;";
+  const td = "padding:4px 6px;text-align:right;color:var(--pks-text);border-bottom:1px solid rgba(169,142,232,0.12);white-space:nowrap;";
+  const rows = w.plan.dayTot.map((v, d) => {
     cum += v;
     return `<tr data-cum="${Math.round(cum)}"><td style="${td}text-align:left;">${DAY_NAMES[d]}</td><td style="${td}">${fmtE(v)}</td><td style="${td}font-weight:700;">${fmtE(cum)}</td>
       <td style="${td}"><input type="number" data-d="${d}" inputmode="numeric" placeholder="累計" oninput="onActualInput(this)" style="width:96px;padding:4px 6px;text-align:right;"></td>
       <td class="actDay" style="${td}"></td><td class="actDiff" style="${td}"></td></tr>`;
   }).join("");
-  const opts = cookOptionsHtml(RR);
+  const opts = cookOptionsHtml(w.plan.genre);
   const cookRows = DAY_NAMES.map((dn, d) => `<tr><td style="${td}text-align:left;vertical-align:top;">${dn}</td>${[0, 1, 2].map(b => {
-    const m = 3 * d + b, j = P ? P[m] : -1, plan = (j >= 0 && RR) ? RR[j] : null;
+    const m = 3 * d + b, plan = w.plan.meals[m];
     return `<td style="${td}text-align:left;white-space:normal;min-width:132px;"><select data-m="${m}" onchange="onCookInput(this)" style="width:100%;font-size:11px;">${opts}</select>
       <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;margin-top:2px;">
         <div class="cookHint" data-plan="${plan ? esc(plan.jp) : ""}" data-plan-label="${plan ? esc(plan.label) : ""}" style="font-size:10px;color:var(--pks-text-dim);">予定：${plan ? esc(plan.label) : "なし"}</div>
@@ -2133,20 +2274,69 @@ function dailyHtml(dayTot, P, RR) {
   return `<div class="pks-result-section-title">曜日ごとのエナジー（予測）と実績</div>
     <div style="overflow-x:auto;"><table id="dailyTbl" style="border-collapse:collapse;font-size:11px;min-width:100%;">
     <thead><tr><th style="${th}text-align:left;">曜日</th><th style="${th}">その日<br>（予測）</th><th style="${th}">累計<br>（予測）</th><th style="${th}">累計<br>（実績を入力）</th><th style="${th}">その日<br>（実績・自動）</th><th style="${th}">累計との差</th></tr></thead><tbody>${rows}</tbody></table></div>
-    <p class="pks-note" style="margin:6px 0 0;">実績には、その日が終わった時点の週の累計エナジーを入力してください。その日の実績は「当日の累計 − 前日の累計」で自動計算します（前日が未入力の日は空欄）。実績はこの端末に保存されます。</p>
-    <div style="margin-top:8px;">
-      <button class="pks-del-btn" type="button" id="actualDelBtn" onclick="askDeleteActuals()">実績をすべて削除</button>
-      <div id="actualDelConfirm" class="pks-delall-confirm pks-hidden">
-        <p>入力した「毎日のエナジーの実績」と「実際に作った料理の記録（大成功のチェックを含む）」をすべて削除します。元に戻せません。削除してもいいですか？</p>
-        <div class="pks-saved-actions"><button class="pks-del-btn danger" type="button" onclick="confirmDeleteActuals()">削除する</button><button class="pks-del-btn cancel" type="button" onclick="cancelDeleteActuals()">やめる</button></div>
-      </div>
-      <div id="actualDelMsg" class="pks-save-msg"></div>
-    </div>
+    <p class="pks-note" style="margin:6px 0 0;">実績には、その日が終わった時点の週の累計エナジーを入力してください。その日の実績は「当日の累計 − 前日の累計」で自動計算します（前日が未入力の日は空欄）。入力はこの週の記録に自動で保存されます。</p>
     <div class="pks-result-section-title">実際に作った料理の記録</div>
     <div id="cookSum" style="font-size:12px;line-height:1.8;color:var(--pks-text);margin-bottom:8px;"></div>
     <div style="overflow-x:auto;"><table id="cookTbl" style="border-collapse:collapse;font-size:11px;min-width:100%;">
     <thead><tr><th style="${th}text-align:left;">曜日</th><th style="${th}text-align:left;">朝</th><th style="${th}text-align:left;">昼</th><th style="${th}text-align:left;">夜</th></tr></thead><tbody>${cookRows}</tbody></table></div>
-    <p class="pks-note" style="margin:6px 0 0;">料理を選ぶと、「大成功」にチェックを付けられます。選べる料理は、条件①で選んだジャンルだけです。</p>`;
+    <p class="pks-note" style="margin:6px 0 0;">料理を選ぶと、「大成功」にチェックを付けられます。選べる料理は、その週のジャンルだけです（ジャンル指定なしの週は全ジャンル）。</p>`;
+}
+function renderWeekTab() {
+  const box = document.getElementById("weekPanel");
+  if (!box) return;
+  if (!weeks.length) {
+    box.innerHTML = `<div class="pks-saved-empty">まだ保存された週がありません。③の最適化計算の結果の上にある「新しい週として保存」を押すと、ここで実績を記録できます。</div>`;
+    return;
+  }
+  const w = activeWeek() || weeks[0];
+  activeWeekId = w.id;
+  const sel = `<div class="field"><label for="weekSel">記録する週</label><div class="pks-sw"><select id="weekSel" onchange="onWeekSelect(this.value)">${weeks.map(x => `<option value="${esc(x.id)}"${x.id === w.id ? " selected" : ""}>${esc(x.name)}（${esc(new Date(x.savedAt).toLocaleDateString("ja-JP"))}保存）</option>`).join("")}</select></div></div>`;
+  const html = weekHtmlGet(w.id);
+  box.innerHTML = `${sel}
+    <div class="pks-surplus" style="margin-top:0;"><div class="pks-surplus-label">この週の計画（週間エナジーの予測）</div><div class="pks-surplus-val">${fmtE(w.plan.total)}</div>
+      <div class="pks-surplus-desc">${w.plan.genre ? esc(w.plan.genre) + "の週" : "ジャンル指定なし"}</div></div>
+    <div class="pks-row2" style="margin-top:10px;align-items:end;">
+      <div class="field" style="margin:0;"><label for="weekRename">週の名前</label><input type="text" id="weekRename" maxlength="30" value="${esc(w.name)}"></div>
+      <button class="pks-btn-secondary" type="button" onclick="renameWeek()" style="margin:0;">名前を変更</button></div>
+    ${weekDailyHtml(w)}
+    <div style="margin-top:8px;">
+      <button class="pks-del-btn" type="button" id="actualDelBtn" onclick="askDeleteActuals()">この週の実績をすべて削除</button>
+      <div id="actualDelConfirm" class="pks-delall-confirm pks-hidden">
+        <p>この週に入力した「毎日のエナジーの実績」と「実際に作った料理の記録（大成功のチェックを含む）」をすべて削除します。計画は残ります。元に戻せません。削除してもいいですか？</p>
+        <div class="pks-saved-actions"><button class="pks-del-btn danger" type="button" onclick="confirmDeleteActuals()">削除する</button><button class="pks-del-btn cancel" type="button" onclick="cancelDeleteActuals()">やめる</button></div>
+      </div>
+      <div id="actualDelMsg" class="pks-save-msg"></div>
+    </div>
+    <details class="pks-details"><summary>保存した計画の詳細（編成・献立・食材）</summary>${html || `<div class="pks-saved-empty">計画の詳細は保存されていません。</div>`}</details>
+    <div style="margin-top:12px;">
+      ${pendingDeleteWeek
+        ? `<div class="pks-delall-confirm"><p>「${esc(w.name)}」を、計画と実績ごと削除します。元に戻せません。よろしいですか？</p>
+            <div class="pks-saved-actions"><button class="pks-del-btn danger" type="button" onclick="confirmDeleteWeek()">この週を削除する</button><button class="pks-del-btn cancel" type="button" onclick="cancelDeleteWeek()">やめる</button></div></div>`
+        : `<button class="pks-danger-link" type="button" onclick="askDeleteWeek()">この週を削除</button>`}
+    </div>
+    <div id="weekMsg" class="pks-save-msg"></div>`;
+  syncActuals();
+}
+function onWeekSelect(id) { activeWeekId = id; pendingDeleteWeek = false; persistWeeks(); renderWeekTab(); renderSaveBox(); }
+function renameWeek() {
+  const w = activeWeek(); if (!w) return;
+  const v = (document.getElementById("weekRename")?.value || "").trim().slice(0, 30);
+  if (!v) { showMsg("weekMsg", "名前を入力してください", false); return; }
+  w.name = v; persistWeeks(); renderWeekTab(); renderSaveBox();
+  showMsg("weekMsg", "名前を変更しました");
+}
+function askDeleteWeek() { pendingDeleteWeek = true; renderWeekTab(); }
+function cancelDeleteWeek() { pendingDeleteWeek = false; renderWeekTab(); }
+function confirmDeleteWeek() {
+  const w = activeWeek(); pendingDeleteWeek = false;
+  if (!w) { renderWeekTab(); return; }
+  weeks = weeks.filter(x => x.id !== w.id);
+  weekHtmlDel(w.id);
+  activeWeekId = weeks.length ? weeks[0].id : null;
+  try { if (!activeWeekId) localStorage.removeItem(WEEK_ACTIVE_KEY); } catch (e) { /* 何もしない */ }
+  const ok = persistWeeks();
+  renderWeekTab(); renderSaveBox();
+  showMsg("weekMsg", ok ? `「${w.name}」を削除しました` : "削除しましたが、この端末への保存に失敗しました", ok);
 }
 // 実績（毎日のエナジー・料理の記録・大成功のチェック）の一括削除。確認は画面内で行う（confirm()が使えない環境でも動くように）
 function askDeleteActuals() {
@@ -2158,15 +2348,16 @@ function cancelDeleteActuals() {
   document.getElementById("actualDelBtn")?.classList.remove("pks-hidden");
 }
 function confirmDeleteActuals() {
-  for (const k of [ACT_KEY, COOK_KEY, GREAT_KEY]) { try { localStorage.removeItem(k); } catch (e) { /* 何もしない */ } }
-  cancelDeleteActuals();
-  syncActuals();
-  showMsg("actualDelMsg", "実績をすべて削除しました");
+  const w = activeWeek(); if (!w) return;
+  w.actual = { act: [], cooks: [], great: [] };
+  persistWeeks();
+  renderWeekTab();
+  showMsg("actualDelMsg", "この週の実績をすべて削除しました");
 }
 function onActualInput(el) {
-  const a = loadActuals();
-  a[+el.dataset.d] = el.value;
-  try { localStorage.setItem(ACT_KEY, JSON.stringify(a)); } catch (e) { /* 保存できなくても動作は続ける */ }
+  const w = activeWeek(); if (!w) return;
+  w.actual.act[+el.dataset.d] = el.value;
+  persistWeeks();
   syncActuals();
 }
 function syncActuals() {
@@ -2189,18 +2380,16 @@ function syncActuals() {
   });
   syncCooks();
 }
-const GREAT_KEY = "pks_opt_great_v1";   // 料理実績で大成功だった食事（食事21回分。true/false）
-function loadGreat() { try { const a = JSON.parse(localStorage.getItem(GREAT_KEY) || "[]"); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
 function onCookInput(el) {
-  const a = loadCooks();
-  a[+el.dataset.m] = el.value;
-  try { localStorage.setItem(COOK_KEY, JSON.stringify(a)); } catch (e) { /* 保存できなくても動作は続ける */ }
+  const w = activeWeek(); if (!w) return;
+  w.actual.cooks[+el.dataset.m] = el.value;
+  persistWeeks();
   syncCooks();
 }
 function onGreatInput(el) {
-  const a = loadGreat();
-  a[+el.dataset.m] = !!el.checked;
-  try { localStorage.setItem(GREAT_KEY, JSON.stringify(a)); } catch (e) { /* 保存できなくても動作は続ける */ }
+  const w = activeWeek(); if (!w) return;
+  w.actual.great[+el.dataset.m] = !!el.checked;
+  persistWeeks();
   syncCooks();
 }
 // 料理の記録を画面に反映し、予定21食に対する進み具合（作成済み・あと作る予定・予定と違う記録）をまとめる
@@ -2254,10 +2443,90 @@ function syncCooks() {
     <div style="margin-top:4px;"><b>あと作る予定の料理</b>（${remainN}食）<br>${remainList || "なし"}</div>`;
 }
 
-/* ===== 最適化結果の保持 ===== */
-const RESULT_KEY = "pks_opt_result_v2";   // 実績欄の形式を変えたので、旧版の保存結果は読み込まない
+/* --- 週の記録の書き出し・読み込み --- */
+function buildWeeksJSON() {
+  return JSON.stringify({ app: "pokesleep-energy-optimizer", type: "weeks", version: 1, exportedAt: new Date().toISOString(),
+    weeks: weeks.map(w => Object.assign({}, w, { html: weekHtmlGet(w.id) })) }, null, 2);
+}
+function weeksExportDownload() {
+  if (!weeks.length) { showMsg("weekBkMsg", "書き出す週がありません", false); return; }
+  try {
+    const blob = new Blob([buildWeeksJSON()], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const ymd = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+    a.href = url;
+    a.download = `pokesleep_weeks_${ymd}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showMsg("weekBkMsg", "ファイルを書き出しました。保存されない場合は「JSONをコピーする」をお試しください", true, 7000);
+  } catch (e) {
+    console.warn(e);
+    showMsg("weekBkMsg", "ファイルの書き出しに失敗しました。「JSONをコピーする」をお試しください", false, 7000);
+  }
+}
+async function weeksExportCopy() {
+  if (!weeks.length) { showMsg("weekBkMsg", "コピーする週がありません", false); return; }
+  const json = buildWeeksJSON();
+  const ta = document.getElementById("weekExportText");
+  try {
+    await navigator.clipboard.writeText(json);
+    showMsg("weekBkMsg", "JSONをコピーしました。メモ帳などに貼り付けて保管してください", true, 7000);
+  } catch (e) {
+    if (ta) { ta.value = json; ta.classList.remove("pks-hidden"); ta.focus(); ta.select(); }
+    showMsg("weekBkMsg", "自動コピーできませんでした。下のテキストを全選択してコピーしてください", false, 9000);
+  }
+}
+function weeksImportText(text) {
+  let o;
+  try { o = JSON.parse(text); }
+  catch (e) { showMsg("weekBkMsg", "JSONとして読み込めませんでした。内容をご確認ください", false, 7000); return false; }
+  const arr = o && typeof o === "object" && Array.isArray(o.weeks) ? o.weeks : null;
+  if (!arr) { showMsg("weekBkMsg", "対応していない形式のデータです", false, 7000); return false; }
+  let added = 0, dup = 0, invalid = 0, over = 0;
+  for (const raw of arr) {
+    const w = sanitizeWeek(raw);
+    if (!w) { invalid++; continue; }
+    if (weeks.some(x => x.id === w.id)) { dup++; continue; }
+    if (weeks.length >= WEEKS_MAX) { over++; continue; }
+    weeks.push(w);
+    if (raw && typeof raw.html === "string" && raw.html) weekHtmlSet(w.id, cleanSavedHtml(raw.html));
+    added++;
+  }
+  weeks.sort((a, b) => b.savedAt - a.savedAt);
+  if (!activeWeekId && weeks.length) activeWeekId = weeks[0].id;
+  const ok = persistWeeks();
+  renderWeekTab(); renderSaveBox();
+  const parts = [`${added}週を追加`];
+  if (dup) parts.push(`同じ週${dup}件はスキップ`);
+  if (invalid) parts.push(`不正なデータ${invalid}件はスキップ`);
+  if (over) parts.push(`上限（${WEEKS_MAX}週）超過${over}件はスキップ`);
+  if (!ok) parts.push("※この端末には保存できませんでした");
+  showMsg("weekBkMsg", parts.join("／"), ok && added > 0, 9000);
+  return true;
+}
+function weeksImportFile(input) {
+  const f = input.files && input.files[0];
+  if (!f) return;
+  if (f.size > 10 * 1024 * 1024) { showMsg("weekBkMsg", "ファイルが大きすぎます（10MBまで）", false); input.value = ""; return; }
+  const reader = new FileReader();
+  reader.onload = () => { weeksImportText(String(reader.result)); input.value = ""; };
+  reader.onerror = () => { showMsg("weekBkMsg", "ファイルを読み込めませんでした", false); input.value = ""; };
+  reader.readAsText(f);
+}
+function weeksImportTextarea() {
+  const ta = document.getElementById("weekImportText");
+  const text = (ta?.value || "").trim();
+  if (!text) { showMsg("weekBkMsg", "JSONを貼り付けてください", false); return; }
+  if (weeksImportText(text) && ta) ta.value = "";
+}
+
+/* ===== 最適化結果の保持（最後の1回分。実績の記録は「週」に保存する）===== */
+const RESULT_KEY = "pks_opt_result_v3";   // 旧版（v2）は、結果の中に実績欄があったので、別のキーにした
 const STOCK_RESULT_KEY = "pks_stock_result_v1";   // 備蓄計算の結果（最適化計算とは別に保存）
-function saveResult(html, key) { try { localStorage.setItem(key || RESULT_KEY, JSON.stringify({ t: Date.now(), html })); } catch (e) { /* 保存できなくても動作は続ける */ } }
+function saveResult(html, key, plan) { try { localStorage.setItem(key || RESULT_KEY, JSON.stringify({ t: Date.now(), html, plan: plan || null })); } catch (e) { /* 保存できなくても動作は続ける */ } }
 function restoreResult() {
   for (const [key, id, label] of [[RESULT_KEY, "optResult", "最適化する"], [STOCK_RESULT_KEY, "stockResult", "備蓄を決める"]]) {
     try {
@@ -2266,9 +2535,10 @@ function restoreResult() {
       if (!o || !o.html || !host) continue;
       host.innerHTML =
         `<p class="pks-note">前回の計算結果（${new Date(o.t).toLocaleString("ja-JP")}）を表示しています。条件を変えたら、もう一度「${label}」を押してください。</p>` + o.html;
+      if (key === RESULT_KEY && o.plan) { lastOptPlan = o.plan; lastOptHtml = o.html; }
     } catch (e) { /* 何もしない */ }
   }
-  syncActuals();
+  renderSaveBox();
 }
 
 /* ===== ①条件の保存・復元（前回の入力を次回も使う）===== */
@@ -2920,7 +3190,7 @@ function renderOptResult(search, C, set, R, warnings, compact) {   // compact=tr
     <div class="pks-pb-row"><span class="pks-pb-ing">追加食材（なべの余り枠）</span><span class="pks-pb-val">${fmtE(dish.extraVal || 0)}</span></div>`;
 
   const dayTot = DAY_NAMES.map((_, d) => sim.dayE[d] + dish.mealE[3 * d] + dish.mealE[3 * d + 1] + dish.mealE[3 * d + 2]);
-  if (!compact) html += dailyHtml(dayTot, dish.P, dish.R);
+  if (!compact) html += dailyPredHtml(dayTot);
   html += `<div class="pks-result-section-title">曜日ごとの編成と献立（${set.teamSize}枠・同じ時間帯のポケモンは同時に編成）</div>
     <p class="pks-note" style="margin:0 0 4px;">各ごはんは、その時点までに集まった食材（と週末備蓄）だけで作れます。ごはんの下の編成が集めた食材は、次のごはん以降に使います。🔁は鍋拡張の交代です。必要な回数だけ鍋拡張が発動したら、そのポケモンを別のポケモンと交代してください（その時間帯が終わるまで戻しません）。睡眠中は、「睡眠中も毎分タップする」がONのときだけ交代します（OFFのときは、睡眠チームは固定です）。</p>
     ${scheduleHtml(search.best, C, dish.P, dish.R, sim.retire)}`;
@@ -2975,7 +3245,7 @@ function renderOptResult(search, C, set, R, warnings, compact) {   // compact=tr
     "なべ容量は「(基本容量×日曜2倍＋料理パワーアップS)×キャンプチケット1.5倍」で計算し、容量を超える食材数のレシピは作れません。料理パワーアップSは次の料理だけに効き、料理のたびにリセットされます（期待値で計算）",
     "最終エナジーは「(レシピ画面のエナジー＋追加食材の基礎エナジー)×フィールドボーナス×イベントボーナス」で、大成功は2倍（日曜3倍）がかかります。食材の数ボーナスとレシピレベルは、レシピ食材だけにかかります",
     "回復スキル・料理チャンスS・料理パワーアップS・エナジーチャージ・食材セレクト・きのみバースト系（ばけのかわ・りゅうせいぐん・みかづきのいのり含む）を反映しています。ミミッキュは大成功（3倍）が18%で起きる前提の期待値、ラティオスはドラゴンタイプの種類数とラティアスの編成、クレセリアはエスパータイプの種類数で獲得数が増えます。それ以外のスキル（保留中のゆびをふる・オールマイティー・きのみゾーンを含む）は含めていません（ページ下部の一覧を参照）。バリヤード・メタモンは、チームの他のポケモンからランダムにコピーする期待値（スキルレベルは自身の値）で計算しています",
-    "鍋拡張の交代ルール：時間帯ごとの主な食事（朝〜昼は昼ごはん、昼〜夜は夜ごはん、睡眠中は翌朝の朝ごはん）のなべ容量に必要な鍋拡張がたまったら、鍋拡張のポケモン（料理パワーアップS・マジカルフレイム）を、編成にいない別のポケモン（お手伝いで稼ぐ力が高い順）に交代させる前提でも計算し、エナジーが上がるときだけ採用します。睡眠中は交代できないものとして、睡眠チームは固定です。必要な量には、期待値のぶれの余裕（15%）を持たせています",
+    "鍋拡張の交代ルール：時間帯ごとの主な食事（朝〜昼は昼ごはん、昼〜夜は夜ごはん、睡眠中は翌朝の朝ごはん）のなべ容量に必要な鍋拡張がたまったら、スキルとくいの鍋拡張ポケモン（料理パワーアップS・マジカルフレイム。きのみ・食材とくいは、きのみ・食材を集める役なので対象外）を、編成にいない別のポケモン（お手伝いで稼ぐ力が高い順）に交代させる前提でも計算し、エナジーが上がるときだけ採用します。睡眠中は交代できないものとして、睡眠チームは固定です。必要な量には、期待値のぶれの余裕（15%）を持たせています",
     "鍋拡張（料理パワーアップS・マジカルフレイム）の量は、スキルの発動回数の期待値（小数）×1回の増加量で計算しています。たとえば、期待値が0.6回で1回31個アップなら、約19個増えると見なします。実際の発動は整数回（0回か1回など）なので、計画より容量が少なくなる週もあります。交代の判定にも、同じ期待値を使っています",
     "スキルの発動率には「天井」（一定回数のお手伝いでスキルが出なければ、次で確定）を反映しています。上限は、スキルとくい・オールが「142000÷元のお手伝い時間（秒）」回（小数点以下は切り捨て）、それ以外が78回です",
     "ごはんは、起床後1時間・7時間・13時間に作る想定です。その時点までに集まった食材（期待値）と週末備蓄の合計が、それまでに使う食材の合計以上になるように、料理を決めています。月曜の朝は、集まった食材が少ないため、備蓄がないと作れないことがあります。最終日（日曜）の夜に集めた食材は、料理に使えません",
@@ -2997,8 +3267,11 @@ function renderOptResult(search, C, set, R, warnings, compact) {   // compact=tr
   const all = compact ? warnings : notes.concat(warnings);
   html += `<div class="pks-extra-item" style="margin-top:12px;">${all.map(n => "・" + esc(n)).join("<br>")}</div></div>`;
   if (compact) return { html, total: bestTotal, first: dish.P[0] >= 0 ? dish.R[dish.P[0]] : null };   // first=月曜朝の料理
+  lastOptPlan = { total: bestTotal, dayTot: dayTot.slice(), meals: dish.P.map(j => j >= 0 ? { jp: dish.R[j].jp, label: dish.R[j].label } : null), genre: set.genre || "" };
+  lastOptHtml = html;
   host.innerHTML = html;
-  saveResult(html, RESULT_KEY); syncActuals();
+  saveResult(html, RESULT_KEY, lastOptPlan);
+  renderSaveBox();
   host.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
@@ -3403,6 +3676,7 @@ function runStockOptimizer() {
   const bar = document.getElementById("stockBar"), wrap = document.getElementById("stockProgress");
   setRunBusy(true); wrap.classList.remove("pks-hidden"); bar.style.width = "0%";
   document.getElementById("stockResult").innerHTML = "";
+  track("stock_run", { genres: genres.length, monday: useMonday ? 1 : 0 });
   let lastMsg = "";
   const tick = () => {
     const t0 = performance.now();
@@ -3475,6 +3749,8 @@ function runOptimizer() {
   const btn = { set disabled(v) { setRunBusy(v); } }, bar = document.getElementById("optBar"), wrap = document.getElementById("optProgress");
   btn.disabled = true; wrap.classList.remove("pks-hidden"); bar.style.width = "0%";
   document.getElementById("optResult").innerHTML = "";
+  lastOptPlan = null; lastOptHtml = ""; renderSaveBox();
+  track("opt_run", { scope: set.scope, genre: set.genre || "all", candidates: C.length });
   let lastMsg = "";
   const tick = () => {
     const t0 = performance.now();
@@ -3529,6 +3805,7 @@ function transferStockToCond(btn) {   // 備蓄計算の結果 → ①条件の�
   const sum = vec.reduce((a, b) => a + b, 0);
   if (sum > STOCK_MAX) { showMsg("stockXferMsg", `合計が${STOCK_MAX}個を超えているため、転送できません（${sum}個）`, false, 8000); return; }
   applyStockVec(vec);
+  track("stock_transfer");
   showMsg("stockXferMsg", `備蓄${sum}個を、①条件の備蓄欄（手動入力）に転送しました` + (unknown ? `（データにない食材${unknown}種はスキップ）` : ""), true, 12000);
 }
 
@@ -3707,6 +3984,9 @@ async function loadDB() {
   if (nb) { nb.innerHTML = `<div class="pks-pokemon-card">${pokemonFormHTML("newcard", null)}</div>`; onPokemonChange("newcard"); }
   renderSavedManager();      // 候補の一覧も更新される
   renderEnergySettings();
+  loadWeeks();
+  migrateLegacyActuals();
+  renderWeekTab();
   restoreResult();
 }
 
