@@ -3056,7 +3056,20 @@ function candSelectAll(flag) {
   if (!flag) setPinned(new Set());
   renderCandidateList();
 }
+// 常駐に設定しているポケモンを、②ポケモンタブの上と、③最適化タブの上に表示する
+function renderPinnedSummary() {
+  const pins = getPinned();
+  const names = getSelectedSaved().filter(s => pins.has(s.id)).map(s => s.label);
+  const body = names.length
+    ? `<b>📌 常駐設定中：</b>${names.map(esc).join("、")}<span class="pks-pin-banner-sub">（エナジー効率にかかわらず、全時間帯で必ず編成します）</span>`
+    : `📌 常駐設定：なし<span class="pks-pin-banner-sub">（②ポケモンタブで、「常駐にする」を押すと指定できます）</span>`;
+  const cls = names.length ? "pks-pin-banner on" : "pks-pin-banner";
+  const a = document.getElementById("pinSummary"), b = document.getElementById("pinSummaryRun");
+  if (a) a.innerHTML = `<div class="${cls}">${body}</div>`;
+  if (b) b.innerHTML = `<div class="${cls}">${body}<button class="pks-pin-edit" type="button" onclick="showTab('tab_poke')">② で変更する →</button></div>`;
+}
 function updateCandCount() {
+  renderPinnedSummary();
   const el = document.getElementById("candCount");
   const pins = getPinned(), nPin = getSelectedSaved().filter(s => pins.has(s.id)).length;
   if (el) el.textContent = `候補 ${getSelectedSaved().length} 体 / 保存 ${savedPokemon.length} 体` + (nPin ? ` ／ 📌常駐 ${nPin} 体` : "");
@@ -3080,16 +3093,21 @@ function renderCandidateList() {
     box.innerHTML = `<div class="pks-saved-empty">まだポケモンが登録されていません。下の「ポケモンを追加・編集」から追加してください（食材シミュレーターで保存したポケモンも使えます）。</div>`;
   } else {
     const des = getDeselected(), pins = getPinned();
-    box.innerHTML = savedPokemon.map(s => `
-      <div class="pks-cand">
+    box.innerHTML = savedPokemon.map(s => {
+      const pin = pins.has(s.id) && !des.has(s.id);
+      return `
+      <div class="pks-cand${pin ? " pinned" : ""}">
         <label style="display:flex;align-items:center;gap:8px;flex:1;min-width:0;margin:0;cursor:pointer;">
           <input type="checkbox" ${des.has(s.id) ? "" : "checked"} onchange="onCandToggle('${esc(s.id)}', this.checked)">
-          <span style="font-size:12.5px;color:var(--pks-text);font-weight:700;">${esc(s.label)}</span>
+          <span style="font-size:12.5px;color:var(--pks-text);font-weight:700;">${esc(s.label)}</span>${pin ? `<span class="pks-pin-tag">📌 常駐</span>` : ""}
           <small>${esc(s.p)} Lv${s.lv} / スキルLv${s.sl}${s.sk ? " / " + esc(s.sk) : ""}</small>
         </label>
-        <button class="pks-pin-btn${pins.has(s.id) && !des.has(s.id) ? " on" : ""}" type="button" onclick="onPinToggle('${esc(s.id)}')" title="常駐（必ず編成する）">📌</button>
-        <button class="pks-del-btn cancel" type="button" onclick="editCandidate('${esc(s.id)}')" style="min-width:52px;">編集</button>
-      </div>`).join("");
+        <div class="pks-cand-btns">
+          <button class="pks-pin-btn${pin ? " on" : ""}" type="button" onclick="onPinToggle('${esc(s.id)}')">${pin ? "📌 常駐中（タップで解除）" : "常駐にする"}</button>
+          <button class="pks-del-btn cancel" type="button" onclick="editCandidate('${esc(s.id)}')" style="min-width:52px;">編集</button>
+        </div>
+      </div>`;
+    }).join("");
   }
   updateCandCount();
 }
@@ -3244,6 +3262,7 @@ function renderOptResult(search, C, set, R, warnings, compact) {   // compact=tr
   const gain = baseTotal > 0 ? (bestTotal / baseTotal - 1) * 100 : 0;
   let html = `<div class="pks-panel">
     <div class="pks-mode-badge opt">${compact ? "⚡ この週の提案" : "⚡ 最適化計算の結果"}</div>
+    ${C.some(c => c.pinned) ? `<div class="pks-pin-banner on" style="margin:0 0 10px;"><b>📌 常駐：</b>${C.filter(c => c.pinned).map(c => esc(c.label)).join("、")}<span class="pks-pin-banner-sub">（全時間帯で編成）</span></div>` : ""}
     <div class="pks-surplus">
       <div class="pks-surplus-label">週間エナジー（提案どおりに進めた場合の目安）</div>
       <div class="pks-surplus-val">${fmtE(bestTotal)}</div>
