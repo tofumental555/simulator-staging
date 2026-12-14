@@ -17,7 +17,7 @@ const SLOT_CONFIG = [
 
 
 const TEAM_SIZE = 5;               // 編成枠は5固定
-const OPT_VERSION = "v8.0 鍋拡張の交代はスキルとくいのみ・週の記録（実績の保存）・アクセス解析・ヒスイウインディ対応（2026-12-09）";   // アップロードの確認用。コードを更新するたびに書き換える
+const OPT_VERSION = "v8.2 常駐ポケモンの指定・ほっぺすりすり（トゲデマル）対応・鍋拡張の交代はスキルとくいのみ・週の記録（実績の保存）・アクセス解析・ヒスイウインディ対応（2026-12-09）";   // アップロードの確認用。コードを更新するたびに書き換える
 // 料理優先モード：食材数がこの数以上の料理を作れた食事に、ボーナス点を足して探索する（ボーナスは探索用の点で、表示するエナジーには入れない）
 const PRIO_MIN_COUNT = 95;
 const PRIO_BONUS = 1e6;
@@ -78,9 +78,25 @@ function teamOk(team, C) {
   if (leg.length <= 1) return true;
   return leg.length === 2 && leg.includes("ラティアス") && leg.includes("ラティオス");
 }
-function schedOk(sched, C) {
-  for (const blk of sched) if (!teamOk(blk, C)) return false;
+// 常駐ポケモン（📌）：エナジー効率にかかわらず、全時間帯で必ず編成する
+function pinList(C) { if (!C._pins) C._pins = C.map((c, i) => c.pinned ? i : -1).filter(i => i >= 0); return C._pins; }
+function pinOk(team, C) {
+  const p = pinList(C);
+  for (let q = 0; q < p.length; q++) if (!team.includes(p[q])) return false;
   return true;
+}
+function schedOk(sched, C) {
+  for (const blk of sched) if (!teamOk(blk, C) || !pinOk(blk, C)) return false;
+  return true;
+}
+// 常駐の指定が、編成のルールに合っているか（合っていなければ、メッセージを返す）
+function checkPinned(C, set) {
+  const idx = C.map((c, i) => c.pinned ? i : -1).filter(i => i >= 0);
+  if (!idx.length) return "";
+  const size = Math.min(set.teamSize, C.length);
+  if (idx.length > size) return `常駐に指定したポケモンが${idx.length}体で、編成枠（${size}体）を超えています。常駐は${size}体までにしてください`;
+  if (!teamOk(idx, C)) return "常駐に指定したポケモンに、同時に編成できない伝説・幻ポケモンが含まれています（ラティアスとラティオスの2体だけは、同時に編成できます）";
+  return "";
 }
 // 候補の中から、同時に編成できる最大の人数（上限size）
 function maxValidTeamSize(C, size) {
@@ -91,11 +107,14 @@ function maxValidTeamSize(C, size) {
 }
 // ルールを守った初期の編成（order=候補の番号を並べた順）。伝説・幻でないポケモンを先に入れ、足りなければ伝説・幻を入れる
 function makeValidTeam(order, C, size) {
-  const nonLeg = order.filter(i => !LEGEND_NAMES.includes(C[i].name));
-  let leg = order.filter(i => LEGEND_NAMES.includes(C[i].name));
+  const team = [];
+  for (const i of order) { if (C[i].pinned && team.length < size && teamOk(team.concat([i]), C)) team.push(i); }   // 常駐を最初に入れる
+  const rest = order.filter(i => !team.includes(i));
+  const nonLeg = rest.filter(i => !LEGEND_NAMES.includes(C[i].name));
+  let leg = rest.filter(i => LEGEND_NAMES.includes(C[i].name));
   const la = leg.find(i => C[i].name === "ラティアス"), lo = leg.find(i => C[i].name === "ラティオス");
   if (la !== undefined && lo !== undefined) leg = [la, lo].concat(leg.filter(i => i !== la && i !== lo));
-  const team = nonLeg.slice(0, size);
+  for (const i of nonLeg) { if (team.length >= size) break; team.push(i); }
   for (const i of leg) { if (team.length >= size) break; if (teamOk(team.concat([i]), C)) team.push(i); }
   return team;
 }
@@ -147,6 +166,9 @@ const DEFAULT_HELPCOVER = {   // おてつだいカバーS（ウインディ（�
   helps: [3, 3, 4, 4, 5, 6, 7],
   lots:  [1, 2, 2, 3, 4, 5, 6]
 };
+// ほっぺすりすり（トゲデマルのげんきエールS）：自分を含むチームのランダムな1匹のげんきを回復（Lv1〜6）＋その1匹に「メインスキル発動可能ボーナス」の抽選（スキルレベルの回数。対象のスキル確率で 1-(1-p)^回数）
+// データ上のスキル名は「げんきエールS」のままなので、ポケモン名で見分ける
+const CHEEK_RUB = { names: ["トゲデマル"], heal: [9, 12, 16, 20, 27, 35] };
 const DEFAULT_HEALPULSE = {   // いやしのはどう（ラティアス）：ランダムな2匹のげんき回復＋おてつだい即完了
   jp: "いやしのはどう", en: "Healing Pulse",
   heal: [6, 8, 10, 13, 17, 22],
@@ -305,6 +327,7 @@ function detectSkillKind(p) {
   }
   if (SE.cookAssist && t === SE.cookAssist[LANG]) return "assist";              // ヘラクロス
   if (SE.helpCover && t === SE.helpCover[LANG]) return "cover";                 // ウインディ（ヒスイのすがた）
+  if (G.cheer && t === G.cheer[LANG] && CHEEK_RUB.names.includes(p.name)) return "cheek";   // トゲデマル（ほっぺすりすり）
   if (SE.helpBoost && t.startsWith(SE.helpBoost.prefix)) return "boost";        // ライコウ・エンテイ・スイクン
   if (SE.stockpile && t === SE.stockpile[LANG]) return "stock";                 // フワライド
   if (SE.helpSupport && t === SE.helpSupport[LANG]) return "helpSup";           // ウインディ・エルレイドなど
@@ -354,6 +377,7 @@ function skillParams(pokemon, kind0, L, m) {
     case "assist": P.val = SE.cookAssist.ing[lv7 - 1]; P.great = SE.cookAssist.greatPercent[lv7 - 1] / 100; break;
     case "helpSup": P.val = SE.helpSupport.values[lv7 - 1]; break;
     case "cover": P.val = SE.helpCover.helps[lv7 - 1]; P.lot = SE.helpCover.lots[lv7 - 1]; break;
+    case "cheek": P.val = CHEEK_RUB.heal[lv6 - 1]; P.lot = lv6; break;   // 回復量・抽選回数ともLv6まで
     case "boost": {   // おてつだいブースト：スキル名の（タイプ）で、チームの同タイプの異なる種類数を数える
       const m2 = t.match(/[(（]([^)）]+)[)）]/);
       P.boostType = m2 ? m2[1] : "";
@@ -407,6 +431,7 @@ function skillParams(pokemon, kind0, L, m) {
 }
 
 function prepCandidate(saved, set) {
+  const pinned = getPinned().has(saved.id);   // 常駐（📌）の指定
   let pokemon = pokemonDB.find(p => p.name === saved.p);
   if (!pokemon) return null;
   if (!(pokemon.helpTime > 0)) return null;   // お手伝い時間が未登録のポケモン（データ未確定）は計算に使えない
@@ -450,7 +475,7 @@ function prepCandidate(saved, set) {
   const soloVal = hph * ((1 - fr) * bp * perBerry + fr * ingList.reduce((a, x) => a + x[1] * ING_BASE[x[0]], 0));
   return {
     isPot: kind === "pot" || kind === "advance", soloVal,
-    potSwappable: (kind === "pot" || kind === "advance") && pokemon.category === "スキル",   // 鍋拡張の交代の対象は、スキルとくいだけ（きのみ・食材とくいは、きのみ・食材を集めるために編成しているので、交代させない）
+    pinned, potSwappable: (kind === "pot" || kind === "advance") && pokemon.category === "スキル" && !pinned,   // 鍋拡張の交代の対象は、スキルとくいだけ（きのみ・食材とくいは、きのみ・食材を集めるために編成しているので、交代させない）
     name: pokemon.name, label: saved.label, pokemon, level,
     base0, ownSpeed: cnt("おてスピM") * 0.14 + cnt("おてスピS") * 0.07, otebo: cnt("おてぼ") * 0.05,
     fr, bp, ingList, extraList, helpsUntilFull, skillRate, healMult, kind, val, heal2, bbOwn, bbOther, bbGreat, grp, approx, helps, helpsL, latiosName, extra, firstIng, great, boostType, boostRow, ingSel, skTab, capNight, perBerry, lot: P0.lot || 0,
@@ -491,6 +516,19 @@ function applySkill(P, trig, i, T, C, st, set, X) {
       for (let r = 0; r < nT; r++) {
         const j = T[r], w = trig / nT, cj = C[j];
         X.extraH[j] += w * P.val;
+        if (X.inCover || !cj.kind || cj.kind === "copy") continue;   // 連鎖と、コピー役へのボーナス分は数えない
+        const pb = 1 - Math.pow(1 - Math.min(1, cj.skillRate), P.lot);
+        X.inCover = true;
+        applySkill(cj, w * pb, j, T, C, st, set, X);
+        X.inCover = false;
+      }
+      break;
+    }
+    case "cheek": {  // ほっぺすりすり：自分を含むランダムな1匹のげんき回復＋その1匹にスキル発動ボーナス（1-(1-p)^スキルレベル）。ボーナスで、対象のスキルを1回追加発動
+      const nT = T.length;
+      for (let r = 0; r < nT; r++) {
+        const j = T[r], w = trig / nT, cj = C[j];
+        X.add[j] += w * P.val;
         if (X.inCover || !cj.kind || cj.kind === "copy") continue;   // 連鎖と、コピー役へのボーナス分は数えない
         const pb = 1 - Math.pow(1 - Math.min(1, cj.skillRate), P.lot);
         X.inCover = true;
@@ -1258,11 +1296,14 @@ function makeRng(seed) {
   let s = seed >>> 0;
   return () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
-function proposeMove(sched, n, size, rnd, weekOnly) {
+function proposeMove(sched, n, size, rnd, weekOnly, pins) {   // pins=常駐のポケモン（入れ替えの対象にしない）
   const s2 = sched.map(a => a.slice());
   const mode = weekOnly ? 2 : (rnd() < 0.55 ? 0 : rnd() < 0.55 ? 1 : 2);
   if (mode === 0) {
-    const b = Math.floor(rnd() * 21), pos = Math.floor(rnd() * size);
+    const b = Math.floor(rnd() * 21);
+    const free = []; for (let q = 0; q < size; q++) if (!(pins && pins.includes(s2[b][q]))) free.push(q);
+    if (!free.length) return null;
+    const pos = free[Math.floor(rnd() * free.length)];
     const pool = []; for (let i = 0; i < n; i++) if (!s2[b].includes(i)) pool.push(i);
     if (!pool.length) return null;
     s2[b][pos] = pool[Math.floor(rnd() * pool.length)];
@@ -1272,7 +1313,9 @@ function proposeMove(sched, n, size, rnd, weekOnly) {
   if (mode === 1) { const d = Math.floor(rnd() * 7); blocks.push(3 * d, 3 * d + 1, 3 * d + 2); }
   else for (let b = 0; b < 21; b++) blocks.push(b);
   const ref = s2[blocks[Math.floor(rnd() * blocks.length)]];
-  const X = ref[Math.floor(rnd() * size)];
+  const refFree = pins && pins.length ? ref.filter(i => !pins.includes(i)) : ref;
+  if (!refFree.length) return null;
+  const X = refFree[Math.floor(rnd() * refFree.length)];
   const Y = Math.floor(rnd() * n);
   if (Y === X) return null;
   let changed = false;
@@ -1332,7 +1375,7 @@ function createSearch(C, set, R, opts) {
       }
       const prog = this.iter / Math.max(1, total);
       const T = Math.max(1e-9, this.curEv.total * (0.02 * Math.pow(0.02, prog)));
-      let cand = proposeMove(this.cur, n, size, rnd, this.phase === 1);
+      let cand = proposeMove(this.cur, n, size, rnd, this.phase === 1, pinList(C));
       if (cand && !schedOk(cand, C)) cand = null;   // 伝説・幻ポケモンの同時編成は不可
       this.iter++;
       if (cand) {
@@ -2973,6 +3016,23 @@ function renderUnsupportedSkills() {
 }
 
 /* ===== 候補ポケモン ===== */
+const PIN_KEY = "pks_opt_pinned_v1";   // 常駐（📌）に指定したポケモンのID
+function getPinned() {
+  try { return new Set(JSON.parse(localStorage.getItem(PIN_KEY) || "[]")); } catch (e) { return new Set(); }
+}
+function setPinned(set) {
+  try { localStorage.setItem(PIN_KEY, JSON.stringify([...set])); } catch (e) { /* 保存できなくても動作は続ける */ }
+}
+function onPinToggle(id) {
+  const pins = getPinned();
+  if (pins.has(id)) pins.delete(id);
+  else {
+    pins.add(id);
+    const des = getDeselected(); if (des.delete(id)) setDeselected(des);   // 常駐にしたら、候補にも入れる
+  }
+  setPinned(pins);
+  renderCandidateList();
+}
 const DESEL_KEY = "pks_opt_deselected_v1";
 function getDeselected() {
   try { return new Set(JSON.parse(localStorage.getItem(DESEL_KEY) || "[]")); } catch (e) { return new Set(); }
@@ -2988,15 +3048,18 @@ function onCandToggle(id, checked) {
   const des = getDeselected();
   if (checked) des.delete(id); else des.add(id);
   setDeselected(des);
+  if (!checked) { const pins = getPinned(); if (pins.delete(id)) { setPinned(pins); renderCandidateList(); return; } }   // 候補から外したら、常駐も外す
   updateCandCount();
 }
 function candSelectAll(flag) {
   setDeselected(flag ? new Set() : new Set(savedPokemon.map(s => s.id)));
+  if (!flag) setPinned(new Set());
   renderCandidateList();
 }
 function updateCandCount() {
   const el = document.getElementById("candCount");
-  if (el) el.textContent = `候補 ${getSelectedSaved().length} 体 / 保存 ${savedPokemon.length} 体`;
+  const pins = getPinned(), nPin = getSelectedSaved().filter(s => pins.has(s.id)).length;
+  if (el) el.textContent = `候補 ${getSelectedSaved().length} 体 / 保存 ${savedPokemon.length} 体` + (nPin ? ` ／ 📌常駐 ${nPin} 体` : "");
 }
 function editCandidate(id) {
   const data = savedPokemon.find(s => s.id === id);
@@ -3016,7 +3079,7 @@ function renderCandidateList() {
   if (!savedPokemon.length) {
     box.innerHTML = `<div class="pks-saved-empty">まだポケモンが登録されていません。下の「ポケモンを追加・編集」から追加してください（食材シミュレーターで保存したポケモンも使えます）。</div>`;
   } else {
-    const des = getDeselected();
+    const des = getDeselected(), pins = getPinned();
     box.innerHTML = savedPokemon.map(s => `
       <div class="pks-cand">
         <label style="display:flex;align-items:center;gap:8px;flex:1;min-width:0;margin:0;cursor:pointer;">
@@ -3024,6 +3087,7 @@ function renderCandidateList() {
           <span style="font-size:12.5px;color:var(--pks-text);font-weight:700;">${esc(s.label)}</span>
           <small>${esc(s.p)} Lv${s.lv} / スキルLv${s.sl}${s.sk ? " / " + esc(s.sk) : ""}</small>
         </label>
+        <button class="pks-pin-btn${pins.has(s.id) && !des.has(s.id) ? " on" : ""}" type="button" onclick="onPinToggle('${esc(s.id)}')" title="常駐（必ず編成する）">📌</button>
         <button class="pks-del-btn cancel" type="button" onclick="editCandidate('${esc(s.id)}')" style="min-width:52px;">編集</button>
       </div>`).join("");
   }
@@ -3077,6 +3141,7 @@ function roleTags(c) {
   if (c.kind === "assist") t.push("食材ゲット＋大成功率");
   if (c.kind === "helpSup") t.push("おてつだい即完了");
   if (c.kind === "cover") t.push("おてつだい即完了＋スキル発動ボーナス");
+  if (c.kind === "cheek") t.push("味方回復＋スキル発動ボーナス");
   if (c.kind === "boost") t.push("全員のおてつだい即完了");
   if (c.skillType === "たくわえる") t.push("たくわえる（期待値）");
   if (c.kind === "heal2") t.push("2匹回復＋おてつだい完了");
@@ -3087,6 +3152,7 @@ function roleTags(c) {
   if (c.kind === "pot") t.push("鍋容量アップ");
   if (c.kind === "ingsel") t.push("食材セレクト");
   if (c.kind === "eS" || c.kind === "eM" || c.kind === "eSR") t.push("エナジーチャージ");
+  if (c.pinned) t.push("📌常駐");
   if (c.category === "食材") t.push("食材");
   if (c.category === "きのみ") t.push("きのみ");
   if (c.isMain) t.push("EXメイン");
@@ -3096,6 +3162,7 @@ function roleTags(c) {
 
 // 曜日ごとの編成の中に、朝・昼・夜の献立を入れて表示する
 const MEAL_NAMES = ["朝", "昼", "夜"];
+const BLOCK_START = [0, 7.75, 15.5];   // 各時間帯の開始（起床後の時間）。交代のタイミングを、起床後の時刻で表示するのに使う
 function retireHtml(ev, C) {
   const byI = new Map();
   for (const e of ev) { if (!byI.has(e.i)) byI.set(e.i, []); byI.get(e.i).push(e); }
@@ -3103,7 +3170,7 @@ function retireHtml(ev, C) {
   for (const [i, list] of byI) {
     const need = list.filter(e => e.need > 0);
     if (!need.length) { lines.push(`${esc(C[i].label)}：${MEAL_NAMES[list[0].m % 3]}ごはんの鍋拡張が不要なので、この時間帯の最初から${esc(C[list[0].sub].label)}と交代`); continue; }
-    for (const e of need) lines.push(`${esc(C[i].label)}：${MEAL_NAMES[e.m % 3]}ごはんの鍋拡張が約${Math.max(1, Math.ceil(e.n - 1e-9))}回発動したら（この時間帯の開始から約${e.h.toFixed(1)}時間後）${esc(C[e.sub].label)}と交代`);
+    for (const e of need) lines.push(`${esc(C[i].label)}：${MEAL_NAMES[e.m % 3]}ごはんの鍋拡張が約${Math.max(1, Math.ceil(e.n - 1e-9))}回発動したら（起床後約${(BLOCK_START[e.bi] + e.h).toFixed(1)}時間）${esc(C[e.sub].label)}と交代`);
   }
   return `<div class="pks-sched-line" style="color:var(--pks-green);font-size:11px;">🔁 ${lines.join("<br>🔁 ")}</div>`;
 }
@@ -3255,10 +3322,12 @@ function renderOptResult(search, C, set, R, warnings, compact) {   // compact=tr
     "伝説・幻ポケモン（エンテイ・ライコウ・スイクン・ダークライ・クレセリア・ミュウ・ミュウツー・ラティアス・ラティオス）は、同時に編成できません。ただし、ラティアスとラティオスの2体だけは同時に編成できます",
     "ナイトメア（ダークライ）は、エナジー（エナジーチャージMの派生。フィールドボーナスあり）を得ると同時に、チームのあくタイプ以外のげんきを12下げます。マジカルフレイム（ムウマージ）は、なべ容量アップ（料理パワーアップSと同じ値）と、料理の大成功率アップ（Lv7で+5%、それ以外のレベルは料理チャンスSの半分として推定）の効果です。バリヤード・メタモンは、ナイトメア・いやしのはどう・りゅうせいぐん・サイコブレイクをコピーできません",
     "おてつだいカバーS（ウインディ（ヒスイのすがた））は、チームのランダムな1匹（自分を含む）のおてつだいを即完了し（きのみ・食材のみ数えます）、対象のスキル確率に応じて、対象のスキルがもう1回発動する期待値を加えています。効果量は第三者の実測値で、公式の数値ではありません",
+    "ほっぺすりすり（トゲデマル）は、自分を含むチームのランダムな1匹のげんきを回復し（Lv1〜6で9／12／16／20／27／35）、対象のスキル確率に応じて、対象のスキルがもう1回発動する期待値を加えています（抽選回数はスキルレベル分）。効果量は、攻略サイトの掲載値と、第三者の試算を使っています",
     "結果は目安です。実際のゲームとは差が出る場合があります",
     "計算バージョン：" + OPT_VERSION
   ];
   if (set.noSleepHeal) notes.unshift("「睡眠による元気回復なし」で計算しています。起床時の回復は、睡眠チームにいたポケモンもボックスと同じ+5（上限100）だけで、げんきチャージ・げんきオール・げんきエールなどのスキルと、料理のたびの回復だけが頼りです");
+  if (C.some(c => c.pinned)) notes.push("📌常駐に指定したポケモン（" + C.filter(c => c.pinned).map(c => c.label).join("、") + "）は、エナジー効率にかかわらず、全時間帯で編成しています。常駐のポケモンは、鍋拡張の交代の対象にもなりません");
   if (set.ex.mode !== "normal") notes.push(`EXモード（${set.ex.mode === "cyan" ? "シアンの砂浜EX" : "ワカクサ本島EX"}）：メイン=${set.ex.main}、サブ=${set.ex.sub1}・${set.ex.sub2}。好物以外のポケモンはお手伝い時間が長くなります`);
   if (set.priority === "cook") {
     const bigN = dish.P.filter(j => j >= 0 && dish.R[j].count >= PRIO_MIN_COUNT).length;
@@ -3358,6 +3427,7 @@ function* fullGen(C, set, R, effort, out) {
     const core = base.filter(i => isCoreRole(C[i], set));
     if (core.length >= size && core.length < nAll && maxValidTeamSize(core.map(i => C[i]), size) >= size) { base = core; out.coreCount = core.length; }
   }
+  for (let i = 0; i < nAll; i++) if (C[i].pinned && !base.includes(i)) base.push(i);   // 常駐は、探索の範囲にかかわらず、必ず候補に入れる
   const n = base.length;
   const rnd = makeRng(20261110);
   const fixed = team => Array.from({ length: 21 }, () => team.slice());
@@ -3378,7 +3448,7 @@ function* fullGen(C, set, R, effort, out) {
         for (let pos = 0; pos < size; pos++) for (const y of base) {
           if (t.includes(y)) continue;
           const t2 = t.slice(); t2[pos] = y;
-          if (!teamOk(t2, C)) continue;
+          if (!teamOk(t2, C) || !pinOk(t2, C)) continue;
           const v2 = evalTeam(t2); evals++;
           if (v2 > bv * (1 + 1e-9)) { bv = v2; bm = [pos, y]; }
           if (evals % 3 === 0) yield { p: Math.min(0.3, 0.3 * evals / est), msg: out.coreCount ? "主要な役の候補で、固定の5体を探しています…" : "固定の5体を探しています…" };
@@ -3395,7 +3465,7 @@ function* fullGen(C, set, R, effort, out) {
     for (let pos = 0; pos < size; pos++) for (let y = 0; y < nAll; y++) {
       if (team.includes(y)) continue;
       const t2 = team.slice(); t2[pos] = y;
-      if (!teamOk(t2, C)) continue;
+      if (!teamOk(t2, C) || !pinOk(t2, C)) continue;
       const v2 = evalTeam(t2); evals++;
       if (v2 > scoreY[y]) scoreY[y] = v2;
       if (evals % 3 === 0) yield { p: Math.min(0.38, 0.3 + 0.08 * Math.min(1, evals / (evals + 1))), msg: "有力な候補を選んでいます…" };
@@ -3665,6 +3735,8 @@ function runStockOptimizer() {
   { const eff = maxValidTeamSize(C, set.teamSize);
     if (eff < Math.min(set.teamSize, C.length)) warnings.push(`伝説・幻ポケモンは同時に編成できないため、${eff}体で編成します`);
     set.teamSize = eff; }
+  { const pe = checkPinned(C, set); if (pe) { setStockMsg(pe, false); return; }
+    const pn = C.filter(c => c.pinned).map(c => c.label); if (pn.length) warnings.push("常駐（全時間帯で編成）に指定：" + pn.join("、")); }
   const unsupported = C.filter(c => !c.kind && c.skillType).map(c => `${c.label}（${c.skillType}）`);
   if (unsupported.length) warnings.push("スキル効果を反映していない候補（実際より弱く評価されます）：" + unsupported.join("、"));
   if (set.stockMode === "recipe") warnings.push("「備蓄食材の使い方」が「作る料理のレシピ食材だけ」のときも、備蓄の探索では、すべての食材を備蓄に入れられるものとして評価しています");
@@ -3731,6 +3803,8 @@ function runOptimizer() {
   { const eff = maxValidTeamSize(C, set.teamSize);
     if (eff < Math.min(set.teamSize, C.length)) warnings.push(`伝説・幻ポケモンは同時に編成できないため（ラティアスとラティオスの2体だけは可）、${eff}体で編成します。伝説・幻でないポケモンを増やすと、5体で提案できます`);
     set.teamSize = eff; }
+  { const pe = checkPinned(C, set); if (pe) { setOptMsg(pe, false); return; }
+    const pn = C.filter(c => c.pinned).map(c => c.label); if (pn.length) warnings.push("常駐（全時間帯で編成）に指定：" + pn.join("、")); }
   const missing = C.filter(c => c.dataMissing).map(c => c.label);
   if (missing.length) warnings.push("食材確率またはスキル確率のデータが未登録のため、0として計算しています：" + missing.join("、"));
   const unsupported = C.filter(c => !c.kind && c.skillType).map(c => `${c.label}（${c.skillType}）`);
