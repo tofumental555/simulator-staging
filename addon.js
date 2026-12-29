@@ -202,7 +202,10 @@ renderOptResult = (search, C, set, R, warnings, compact) => {
     const label = K => K === 0 ? "使わない" : `${DAY_NAMES[Math.floor((K - 1) / 3)]}の${BLOCK_LABELS[(K - 1) % 3]}まで`;
     warnings.push(`${z.name}の編成期間の比較（最良との差）：` + z.table.map(r => `${label(r.K)} ${r.v === top ? "★最良" : "−" + fmtE(top - r.v)}`).join("／"));
   }
-  return _render(search, C, set, R, warnings, compact);
+  const out = _render(search, C, set, R, warnings, compact);
+  const el = document.getElementById("optResult");
+  if (!compact && el) el.innerHTML = el.innerHTML.replace("・きのみゾーンを含む", "を含む");
+  return out;
 };
 
 /* ---- 画面 ---- */
@@ -220,6 +223,16 @@ const zt = document.getElementById("zType"), zv = document.getElementById("zVal"
 zt.value = st.type; zv.value = st.zone;
 zt.onchange = () => { st.type = zt.value; save(); };
 zv.oninput = () => { st.zone = zv.value; save(); };
-document.getElementById("verStamp").textContent = "ver. 2026-12-28 エナジー最適化ツール v8.5";
+document.getElementById("verStamp").textContent = "ver. 2026-12-29 エナジー最適化ツール v8.5";
 if (ENERGY && pokemonDB.length) renderUnsupportedSkills();
+// 説明タブ：古い注意書きを直し、追加内容を記載する
+const oldNote = [...document.querySelectorAll("#tab_info div")].find(d => !d.children.length && d.textContent.trim().startsWith("※ ゆびをふる"));
+if (oldNote) {
+  oldNote.textContent = oldNote.textContent.replace("・きのみゾーン（サイコブレイク・ミュウツー）", "");
+  oldNote.insertAdjacentHTML("afterend", `<div style="margin:10px 0;"><div style="font-weight:800;color:var(--pks-star-soft);">🆕 v8.5の追加内容</div>
+  ・ きのみゾーン（ミュウツー）に対応しました。スキル発動ごとに、エスパータイプのきのみエナジーが上がります（Lv1〜6で0.6／0.8／1.0／1.2／1.6／2.0％、上限24％）。固定エナジーも加算します<br>
+  ・ 日曜からの持ち越しに、きのみゾーンのタイプと倍率を追加しました<br>
+  ・ ミュウツーの編成期間を、月曜の朝〜昼から1区切りずつ伸ばして比較し、結果に表示します（料理優先モードでは非表示）<br>
+  ・ 「月曜3食は最強料理を確定で作る」モードを追加しました。材料は週末備蓄でまかない、鍋が足りなければ鍋拡張役を月曜に編成します。鍋拡張は期待値のため、発動しないと作れない場合があります（備蓄計算には適用しません）</div>`);
+}
 })();
