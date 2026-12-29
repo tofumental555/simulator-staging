@@ -1,4 +1,4 @@
-/* エナジー最適化ツール v8.4 追加分：きのみゾーン／月曜3食モード
+/* エナジー最適化ツール v8.5 追加分：きのみゾーン／月曜3食モード
    optimizer.js (v8.2) の「後」に読み込む */
 (() => {
 const ZE = [1408, 2002, 2762, 3813, 5264, 7274];   // サイコブレイクのエナジー Lv1〜6
@@ -52,40 +52,52 @@ simulate = (sched, C, set, track, opts) => {
 const _core = isCoreRole;
 isCoreRole = (c, set) => c.kind === "berryZone" || _core(c, set);
 
-/* 「週の前半だけミュウツー → 交代」の形を追加で試す */
+/* ミュウツーの編成を月曜朝から1区切りずつ伸ばして比べる */
 const _refine = refineGen;
 refineGen = function* (search, C, set, R) {
   yield* _refine(search, C, set, R);
-  const zs = C.map((c, i) => c.kind === "berryZone" ? i : -1).filter(i => i >= 0);
-  if (!zs.length || C.length <= set.teamSize) return;
-  const start = search.best, vars = [];
-  let n = 0;
+  search.zoneTable = [];
+  if (C.length <= set.teamSize) return;
+  const zs = C.map((c, i) => c.kind === "berryZone" && !c.pinned ? i : -1).filter(i => i >= 0);
   for (const x of zs) {
+    const start = search.best;
     const mates = C.map((c, i) => i).filter(i => i !== x && C[i].pokemon.type === C[x].pokemon.type)
       .sort((a, b) => C[b].soloVal - C[a].soloVal).slice(0, 3);
-    for (const y of [null, ...mates]) for (let K = 3; K <= 18; K += 3) for (let q = 0; q < set.teamSize; q++) {
-      const sc = start.map((blk, b) => {
-        const t = blk.slice();
-        if (b < K) { if (!t.includes(x) && !C[t[q]].pinned) t[q] = x; }
-        else if (t.includes(x) && !C[x].pinned) {
-          const sub = [y, start[b][q], ...mates, ...C.keys()].find(z => z !== null && z !== x && !t.includes(z));
-          if (sub !== undefined) t[t.indexOf(x)] = sub;
-        }
-        return t;
-      });
-      if (!schedOk(sc, C)) continue;
-      vars.push({ sc, v: evaluatePlan(sc, C, set, R).total });
-      if (++n % 4 === 0) yield 1;
+    let best = start, bv = strictTotal(start, C, set, R);
+    const table = [];
+    // K＝編成する区切りの数（0＝使わない、1＝月曜の朝〜昼まで … 21＝週末まで）
+    for (let K = 0; K <= 21; K++) {
+      const vars = new Map();
+      for (const y of [null, ...mates]) for (let q = 0; q < set.teamSize; q++) {
+        const sc = start.map((blk, b) => {
+          const t = blk.slice();
+          if (b < K) { if (!t.includes(x) && !C[t[q]].pinned) t[q] = x; }
+          else if (t.includes(x)) {
+            const sub = [y, start[b][q], ...mates, ...C.keys()].find(z => z !== null && z !== x && !t.includes(z));
+            if (sub !== undefined) t[t.indexOf(x)] = sub;
+          }
+          return t;
+        });
+        if (schedOk(sc, C)) vars.set(JSON.stringify(sc), sc);
+      }
+      const ranked = [];
+      for (const sc of vars.values()) {
+        ranked.push({ sc, v: evaluatePlan(sc, C, set, R).total });
+        if (ranked.length % 4 === 0) yield 1;
+      }
+      ranked.sort((a, b) => b.v - a.v);
+      let top = -Infinity;
+      for (const r of ranked.slice(0, 2)) {
+        const v = strictTotal(r.sc, C, set, R);
+        if (v > top) top = v;
+        if (v > bv) { bv = v; best = r.sc; }
+        yield 1;
+      }
+      if (top > -Infinity) table.push({ K, v: top });
     }
+    search.zoneTable.push({ name: C[x].label, table });
+    if (best !== start) { search.best = best; search.bestEv = evaluatePlan(best, C, set, R); }
   }
-  vars.sort((a, b) => b.v - a.v);
-  let best = start, bv = strictTotal(start, C, set, R);
-  for (const v of vars.slice(0, 5)) {
-    const s = strictTotal(v.sc, C, set, R);
-    if (s > bv) { bv = s; best = v.sc; }
-    yield 1;
-  }
-  if (best !== start) { search.best = best; search.bestEv = evaluatePlan(best, C, set, R); }
 };
 
 /* ---- 月曜3食：備蓄だけで材料がそろう合計エナジー最大の3品。鍋が足りなければ鍋拡張役を月曜に編成 ---- */
@@ -98,7 +110,7 @@ function fixMon(sched, C, helpers) {
     for (const h of ids) {
       if (h < 0 || t.includes(h)) continue;
       for (let q = t.length - 1; q >= 0; q--) {
-        if (ids.includes(t[q]) || C[t[q]].pinned) continue;
+        if (ids.includes(t[q]) || C[t[q]].pinned || C[t[q]].kind === "berryZone") continue;
         const t2 = t.slice(); t2[q] = h;
         if (teamOk(t2, C)) { t[q] = h; break; }
       }
@@ -184,6 +196,12 @@ renderOptResult = (search, C, set, R, warnings, compact) => {
   const z = simulate(search.best, C, set, false).zone;
   const txt = Object.entries(z).map(([t, v]) => `${t} +${v.toFixed(1)}%`).join("、");
   if (txt) warnings.push("週末時点のきのみゾーン（期待値）：" + txt);
+  if (set.priority !== "cook") for (const z of search.zoneTable || []) {
+    if (!z.table.length) continue;
+    const top = Math.max(...z.table.map(r => r.v));
+    const label = K => K === 0 ? "使わない" : `${DAY_NAMES[Math.floor((K - 1) / 3)]}の${BLOCK_LABELS[(K - 1) % 3]}まで`;
+    warnings.push(`${z.name}の編成期間の比較（最良との差）：` + z.table.map(r => `${label(r.K)} ${r.v === top ? "★最良" : "−" + fmtE(top - r.v)}`).join("／"));
+  }
   return _render(search, C, set, R, warnings, compact);
 };
 
@@ -202,6 +220,6 @@ const zt = document.getElementById("zType"), zv = document.getElementById("zVal"
 zt.value = st.type; zv.value = st.zone;
 zt.onchange = () => { st.type = zt.value; save(); };
 zv.oninput = () => { st.zone = zv.value; save(); };
-document.getElementById("verStamp").textContent = "ver. 2026-12-28 エナジー最適化ツール v8.4";
+document.getElementById("verStamp").textContent = "ver. 2026-12-28 エナジー最適化ツール v8.5";
 if (ENERGY && pokemonDB.length) renderUnsupportedSkills();
 })();
