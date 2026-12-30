@@ -243,13 +243,7 @@ renderOptResult = (search, C, set, R, warnings, compact) => {
     const hours = simulate(search.best, C, set, false).onHours;
     const top = C.map((c, i) => ({ c, h: hours[i] })).filter(x => x.h > 0).sort((a, b) => b.h - a.h).slice(0, 5).map(x => x.c);
     const nick = c => !c.label || c.label.startsWith(c.name) ? c.name : `${c.name}(${c.label})`;
-    const c = top[0], sv = c && savedPokemon.find(v => v.label === c.label);
-    const nat = (list, v) => (list.find(x => x[0] === v) || [])[1] || "なし";
-    const spec = c && sv ? [nick(c), `Lv${sv.lv}／スキルLv${sv.sl}／${sv.pat}`, `スキル：${c.skillType || "なし"}`,
-      `性格↑：${nat(NATURES_UP, sv.nu)}`, `性格↓：${nat(NATURES_DOWN, sv.nd)}`,
-      `食材：${[...new Set(c.ingList.map(x => `${ING_NAMES[x[0]]}×${x[1]}`))].join("・")}`, "サブスキル：",
-      ...sv.subs.reduce((a, v, i) => { const t = `${SUB_LABELS[i]} ${v}`; if (i % 2) a[a.length - 1] += `／${t}`; else a.push(t); return a; }, [])] : [];
-    lastOptPlan.info = { stage: set.stage, camp: set.camp, members: top.map(nick), spec };
+    lastOptPlan.info = { stage: set.stage, camp: set.camp, members: top.map(nick) };
     saveResult(lastOptHtml, RESULT_KEY, lastOptPlan);
   }
   const el = document.getElementById("optResult");
@@ -406,41 +400,79 @@ function dayTabs(grid) {
   [...DAY_NAMES, "全部"].forEach((n, i) => bar.appendChild(btn(n, () => show(i < 7 ? i : -1))));
   grid.before(bar); show(0);
 }
+// まとめ画像用の丸くて可愛いフォント
+const CUTE = "'Mochiy Pop P One', 'Zen Maru Gothic', sans-serif";
+const fontCss = document.createElement("link");
+fontCss.rel = "stylesheet";
+fontCss.href = "https://fonts.googleapis.com/css2?family=Mochiy+Pop+P+One&display=swap";
+const fontReady = new Promise(ok => { fontCss.onload = fontCss.onerror = ok; });
+document.head.appendChild(fontCss);
 function drawCard(panel) {
   const cv = document.createElement("canvas"); cv.width = 1200; cv.height = 675;
-  const g = cv.getContext("2d"), info = lastOptPlan.info || { members: [], spec: [] };
-  const text = (t, x, y, size, color, align = "left", max) => { g.font = `900 ${size}px 'Zen Maru Gothic', sans-serif`; g.fillStyle = color; g.textAlign = align; g.fillText(t, x, y, max); };
-  g.fillStyle = "#1d1638"; g.fillRect(0, 0, 1200, 675);
-  text("⚡ ポケスリ エナジー最適化の結果", 40, 60, 36, "#ffe9b0");
-  text(info.stage === undefined ? "再計算すると詳細が表示されます" : `挑戦ステージ：${info.stage}　｜　キャンチケ：${info.camp ? "あり" : "なし"}`, 40, 108, 26, "#ece6fa", "left", 1120);
-  text("週間エナジー（予測）", 40, 165, 24, "#9b8fc2");
-  text(fmtE(lastOptPlan.total), 40, 248, 82, "#7fd9a8", "left", 580);
-  [...panel.querySelectorAll(".pks-pb-row")].slice(0, 4).forEach((r, i) => {
-    text(r.children[0].textContent, 680, 162 + i * 34, 22, "#9b8fc2");
-    text(r.children[1].textContent, 1160, 162 + i * 34, 24, "#ece6fa", "right");
+  const g = cv.getContext("2d"), info = lastOptPlan.info || { members: [] };
+  const text = (t, x, y, size, color, align = "left", max) => { g.font = `400 ${Math.round(size * 0.9)}px ${CUTE}`; g.fillStyle = color; g.textAlign = align; g.fillText(t, x, y, max); };
+  const box = (x, y, w, h, r, color) => { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); g.fillStyle = color; g.fill(); };
+  const dot = (x, y, r, color) => { g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fillStyle = color; g.fill(); };
+  const grad = (y0, y1, a, b) => { const q = g.createLinearGradient(0, y0, 0, y1); q.addColorStop(0, a); q.addColorStop(1, b); return q; };
+  const NAVY = "#2b2f6b", SUB = "#6b6fa8";
+  // 背景：朝の空・雲・星・月
+  g.fillStyle = grad(0, 675, "#bfe6ff", "#fff4d6"); g.fillRect(0, 0, 1200, 675);
+  [[70, 650, 80], [180, 680, 100], [1040, 670, 90], [1150, 640, 80], [620, 700, 70]].forEach(c => dot(c[0], c[1], c[2], "rgba(255,255,255,0.75)"));
+  dot(1120, 75, 48, "#ffd84d"); dot(1143, 60, 42, "#c3e7fd");
+  [[1030, 40], [1055, 130], [760, 35], [22, 130], [1178, 160]].forEach(p => text("★", p[0], p[1], 22, "#ffc933", "center"));
+  text("ポケスリ 今週の最強編成プラン", 40, 68, 46, NAVY, "left", 900);
+  const tag = (t, x, color) => { g.font = `400 22px ${CUTE}`; const w = g.measureText(t).width + 36; box(x, 88, w, 42, 21, color); text(t, x + 18, 118, 24, "#fff"); return x + w + 12; };
+  if (info.stage !== undefined) tag(info.camp ? "キャンチケあり" : "キャンチケなし", tag(info.stage, 40, "#4a7fe0"), info.camp ? "#f0785a" : "#8a8fb8");
+  // 主役：週間エナジー
+  box(40, 146, 1120, 150, 28, "#fff");
+  text("1週間の予測エナジー", 70, 188, 26, SUB);
+  text(fmtE(lastOptPlan.total), 68, 274, 92, grad(195, 280, "#ffab1f", "#f4542c"), "left", 560);
+  const rows = [...panel.querySelectorAll(".pks-pb-row")].slice(0, 4);
+  ["🍒 きのみ", "⚡ スキル", "🍛 料理", "🍳 追加食材"].forEach((n, k) => {
+    if (!rows[k]) return;
+    const x = 680 + (k % 2) * 238, y = 162 + Math.floor(k / 2) * 62;
+    box(x, y, 226, 56, 14, "#eef4ff");
+    text(n, x + 14, y + 22, 17, SUB);
+    text(rows[k].children[1].textContent, x + 212, y + 47, 25, NAVY, "right", 200);
   });
+  const card = (x, w, title, color) => { box(x, 312, w, 288, 24, "#fff"); box(x + 16, 326, w - 32, 40, 20, color); text(title, x + w / 2, 355, 23, "#fff", "center", w - 50); };
+  // 曜日ごと（日曜を強調）
+  card(40, 330, "曜日ごとのエナジー", "#4fae86");
   const max = Math.max(1, ...lastOptPlan.dayTot);
-  lastOptPlan.dayTot.forEach((v, d) => {   // 細めの棒グラフ
-    const h = v / max * 180, x = 45 + d * 52;
-    g.fillStyle = "#a98ee8"; g.fillRect(x, 550 - h, 24, h);
-    text(DAY_NAMES[d], x + 12, 578, 20, "#ece6fa", "center");
-    text((v / 10000).toFixed(0) + "万", x + 12, 542 - h, 16, "#ffd166", "center", 50);
+  lastOptPlan.dayTot.forEach((v, d) => {
+    const h = v / max * 155, x = 62 + d * 43;
+    box(x + 6, 560 - h, 22, Math.max(12, h), 8, d === 6 ? "#f8913c" : "#7fb8f5");
+    text(DAY_NAMES[d], x + 17, 587, 19, NAVY, "center");
+    text(Math.round(v / 10000) + "万", x + 17, 552 - h, 14, d === 6 ? "#e0621c" : SUB, "center", 42);
   });
-  text("主なメンバー", 430, 335, 24, "#ffd166");
-  info.members.forEach((n, i) => text(n, 430, 378 + i * 42, 23, "#ece6fa", "left", 340));
-  text("一番長く編成", 800, 335, 24, "#ffd166");
-  info.spec.forEach((t, i) => text(t, 800, 366 + i * 26, i ? 18 : 22, i ? "#ece6fa" : "#7fd9a8", "left", 370));
+  card(386, 330, "主なメンバー", "#8f6fe0");
+  info.members.forEach((n, k) => {
+    const y = 396 + k * 44;
+    dot(420, y, 16, ["#ffb020", "#9aa8c4", "#d99162", "#7fb8f5", "#7fd0a8"][k]);
+    text(String(k + 1), 420, y + 7, 19, "#fff", "center");
+    text(n, 448, y + 8, 24, NAVY, "left", 250);
+  });
+  // 料理まとめ
   const cnt = new Map();
   lastOptPlan.meals.forEach(m => { if (m) cnt.set(m.label, (cnt.get(m.label) || 0) + 1); });
-  const made = [...cnt.values()].reduce((a, b) => a + b, 0);
-  text(`料理作成数：${made}/21食`, 40, 620, 26, "#ffd166");
-  text([...cnt].sort((a, b) => b[1] - a[1]).map(([n, c]) => `${n}×${c}`).join("・"), 340, 620, 20, "#ece6fa", "left", 820);
-  text("simulator.tofumentalpapa.com", 1160, 660, 20, "#9b8fc2", "right");
+  const list = [...cnt].sort((a, b) => b[1] - a[1]), made = list.reduce((a, b) => a + b[1], 0);
+  card(732, 428, `作る料理　${made}/21食`, "#f0785a");
+  const shown = list.length > 8 ? list.slice(0, 7) : list;
+  const step = Math.min(52, 216 / Math.max(1, shown.length + (list.length > 8 ? 1 : 0)));
+  shown.forEach(([n, c], k) => {
+    const y = 380 + k * step + step / 2;
+    text(n, 752, y + 7, Math.min(24, step * 0.7), NAVY, "left", 330);
+    text("×" + c, 1140, y + 7, Math.min(28, step * 0.8), "#f4542c", "right");
+  });
+  if (list.length > 8) text(`ほか${list.length - 7}種類`, 752, 380 + 7.5 * step + 7, 18, SUB);
+  box(40, 614, 1120, 48, 24, NAVY);
+  text("あなたの手持ちなら何エナジー？", 70, 647, 27, "#ffe27a", "left", 600);
+  text("simulator.tofumentalpapa.com", 1130, 647, 25, "#fff", "right");
   return cv.toDataURL("image/png");
 }
 function share(panel, box) {
   const url = drawCard(panel);
-  const msg = `ポケスリの編成を最適化⚡\n週間エナジー予測 ${fmtE(lastOptPlan.total)}\nhttps://simulator.tofumentalpapa.com/optimizer.html\n#ポケスリ #ポケモンスリープ`;
+  const msg = `あなたの手持ちなら何エナジー？⚡\n今週の予測は ${fmtE(lastOptPlan.total)}\nhttps://simulator.tofumentalpapa.com/optimizer.html\n#ポケスリ #ポケモンスリープ`;
   box.innerHTML = `<img src="${url}" alt="まとめ画像" style="width:100%;border-radius:10px;margin-top:8px;"><p class="pks-note">画像は長押しで保存できます。</p>`;
   const bytes = Uint8Array.from(atob(url.split(",")[1]), c => c.charCodeAt(0));
   const file = new File([bytes], "pokesleep_result.png", { type: "image/png" });
@@ -454,6 +486,14 @@ function fold() {
   if (lastOptPlan) {
     const box = document.createElement("div"), b = btn("𝕏 まとめ画像をつけて投稿", () => share(panel, box), "pks-btn-secondary");
     panel.querySelector(".pks-surplus")?.after(b, box);
+    // 画像に使う文字のフォントを先に読み込む（読み込めなくても8秒で投稿できる）
+    const label = b.textContent;
+    b.disabled = true; b.textContent = "画像のフォントを準備中…";
+    const chars = drawCard.toString() + share.toString() + JSON.stringify(lastOptPlan) + DAY_NAMES.join("") + "0123456789,万×/";
+    Promise.race([
+      fontReady.then(() => document.fonts.load("400 40px 'Mochiy Pop P One'", chars)),
+      new Promise(ok => setTimeout(ok, 8000))
+    ]).catch(() => {}).then(() => { b.disabled = false; b.textContent = label; });
   }
   const notes = panel.lastElementChild;
   if (notes?.classList.contains("pks-extra-item")) notes.insertAdjacentHTML("beforebegin", `<div class="pks-result-section-title">注意書き</div>`);
