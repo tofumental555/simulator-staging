@@ -1,4 +1,4 @@
-/* エナジー最適化ツール v8.6 追加分：きのみゾーン／月曜3食モード
+/* エナジー最適化ツール v8.5 追加分：きのみゾーン／月曜3食モード
    optimizer.js (v8.2) の「後」に読み込む */
 (() => {
 const ZE = [1408, 2002, 2762, 3813, 5264, 7274];   // サイコブレイクのエナジー Lv1〜6
@@ -258,16 +258,81 @@ const zt = document.getElementById("zType"), zv = document.getElementById("zVal"
 zt.value = st.type; zv.value = st.zone;
 zt.onchange = () => { st.type = zt.value; save(); };
 zv.oninput = () => { st.zone = zv.value; save(); };
-document.getElementById("verStamp").textContent = "ver. 2026-12-29 エナジー最適化ツール v8.6";
+document.getElementById("verStamp").textContent = "ver. 2026-12-29 エナジー最適化ツール v8.5";
 if (ENERGY && pokemonDB.length) renderUnsupportedSkills();
 // 説明タブ：古い注意書きを直し、追加内容を記載する
 const oldNote = [...document.querySelectorAll("#tab_info div")].find(d => !d.children.length && d.textContent.trim().startsWith("※ ゆびをふる"));
 if (oldNote) {
   oldNote.textContent = oldNote.textContent.replace("・きのみゾーン（サイコブレイク・ミュウツー）", "");
-  oldNote.insertAdjacentHTML("afterend", `<div style="margin:10px 0;"><div style="font-weight:800;color:var(--pks-star-soft);">🆕 v8.6の追加内容</div>
+  oldNote.insertAdjacentHTML("afterend", `<div style="margin:10px 0;"><div style="font-weight:800;color:var(--pks-star-soft);">🆕 v8.5の追加内容</div>
   ・ きのみゾーン（ミュウツー）に対応しました。スキル発動ごとに、エスパータイプのきのみエナジーが上がります（Lv1〜6で0.6／0.8／1.0／1.2／1.6／2.0％、上限24％）。固定エナジーも加算します<br>
   ・ 日曜からの持ち越しに、きのみゾーンのタイプと倍率を追加しました<br>
   ・ ミュウツーの編成期間を、月曜の朝〜昼から1区切りずつ伸ばして比較し、結果に表示します（料理優先モードでは非表示）<br>
   ・ 「月曜3食は最強料理を確定で作る」モードを追加しました。週末備蓄＋月曜に集まる食材で作れる最大の3食と、月曜の編成を選びます。食材と鍋拡張は期待値のため、発動しないと作れない場合があります（備蓄計算には適用しません）</div>`);
 }
+// 候補ポケモン一覧：タイプ色＋とくいの絵文字アイコンを付け、名前と詳細を2段にする
+const TCOL = "#9a9a8a #e8663c #4c8fe0 #e5b800 #55a84a #5cc3cf #c9503f #9d55b5 #b98d4a #7f9fe0 #e8608e #8ea52a #a99a5c #6c5a9e #5a64d6 #6a554c #6f97a8 #e88bc0".split(" ");
+const SPEC = { "きのみ": "🍒", "食材": "🍳", "スキル": "⚡" };
+function decorate() {
+  document.querySelectorAll("#candList .pks-cand").forEach((row, n) => {
+    const sv = savedPokemon[n], p = sv && pokemonDB.find(x => x.name === sv.p), label = row.querySelector("label");
+    if (!p || !label || label.querySelector(".pks-ico")) return;
+    const text = document.createElement("div");
+    text.style.cssText = "flex:1;min-width:0;";
+    [...label.children].slice(1).forEach(el => text.appendChild(el));
+    const small = text.querySelector("small");
+    if (small) { small.style.cssText = "display:block;margin:2px 0 0;"; small.textContent = `${p.type}｜${small.textContent}`; }
+    const ico = document.createElement("span");
+    ico.className = "pks-ico";
+    ico.textContent = SPEC[p.category] || "⭐";
+    ico.style.cssText = `width:42px;height:42px;flex-shrink:0;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:20px;background:${TCOL[TYPES.indexOf(p.type)] || "#777"};border:2px solid rgba(255,255,255,0.35);`;
+    label.append(ico, text);
+  });
+}
+const _cands = renderCandidateList;
+renderCandidateList = () => { _cands(); decorate(); };
+decorate();
+// 検索欄：ひらがな・カタカナどちらでも絞り込める
+const kana = t => String(t).trim().replace(/[ぁ-ゖ]/g, c => String.fromCharCode(c.charCodeAt(0) + 96));
+const searchBox = (id, hint) => `<input type="text" id="${id}" placeholder="${hint}" autocomplete="off" style="margin-bottom:8px;">`;
+document.getElementById("candList").insertAdjacentHTML("beforebegin", searchBox("candSearch", "🔍 候補を検索（例：ミュウ）"));
+const candQ = document.getElementById("candSearch");
+function filterCands() {
+  const q = kana(candQ.value);
+  document.querySelectorAll("#candList .pks-cand").forEach((row, n) => {
+    const sv = savedPokemon[n];
+    if (sv) row.style.display = kana(sv.p + " " + sv.label).includes(q) ? "" : "none";
+  });
+}
+candQ.oninput = filterCands;
+const _decorated = renderCandidateList;
+renderCandidateList = () => { _decorated(); filterCands(); };
+// 追加フォームのポケモン選択欄の絞り込み
+function fillSpecies(q) {
+  const sel = document.getElementById("newcard_p");
+  const list = pokemonDB.filter(p => kana(p.name).includes(kana(q)));
+  if (!sel || !list.length) return;
+  const cur = sel.value;
+  sel.innerHTML = [...new Set(list.map(p => p.type))].sort().map(t =>
+    `<optgroup label="${esc(t)}">${list.filter(p => p.type === t).map(p => `<option value="${esc(p.name)}">${esc(p.name)}</option>`).join("")}</optgroup>`).join("");
+  // 名前が完全一致するものを優先して選ぶ
+  sel.value = list.some(p => p.name === cur) && !q ? cur : (list.find(p => kana(p.name) === kana(q)) || list[0]).name;
+  if (sel.value !== cur) _change("newcard");
+}
+function addSpeciesSearch() {
+  const sel = document.getElementById("newcard_p");
+  if (!sel || document.getElementById("speciesSearch")) return;
+  sel.closest(".pks-sw").insertAdjacentHTML("beforebegin", searchBox("speciesSearch", "🔍 ポケモン名で絞り込み"));
+  document.getElementById("speciesSearch").oninput = e => fillSpecies(e.target.value);
+}
+const _change = onPokemonChange;
+onPokemonChange = pre => { _change(pre); addSpeciesSearch(); };
+const _applyData = applyPokemonData;
+applyPokemonData = (pre, data) => {
+  const box = document.getElementById("speciesSearch");
+  if (pre === "newcard" && box && box.value) { box.value = ""; fillSpecies(""); }
+  return _applyData(pre, data);
+};
+addSpeciesSearch();
+filterCands();
 })();
