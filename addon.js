@@ -292,6 +292,7 @@ function decorate() {
 const _cands = renderCandidateList;
 renderCandidateList = () => { _cands(); decorate(); };
 decorate();
+let specSel = "";   // とくいの絞り込み
 // 検索欄：ひらがな・カタカナどちらでも絞り込める
 const kana = t => String(t).trim().replace(/[ぁ-ゖ]/g, c => String.fromCharCode(c.charCodeAt(0) + 96));
 const searchBox = (id, hint) => `<input type="text" id="${id}" placeholder="${hint}" autocomplete="off" style="margin-bottom:8px;">`;
@@ -301,7 +302,9 @@ function filterCands() {
   const q = kana(candQ.value);
   document.querySelectorAll("#candList .pks-cand").forEach((row, n) => {
     const sv = savedPokemon[n];
-    if (sv) row.style.display = kana(sv.p + " " + sv.label).includes(q) ? "" : "none";
+    if (!sv) return;
+    const cat = pokemonDB.find(x => x.name === sv.p)?.category;
+    row.style.display = kana(sv.p + " " + sv.label).includes(q) && (!specSel || cat === specSel) ? "" : "none";
   });
 }
 candQ.oninput = filterCands;
@@ -335,4 +338,45 @@ applyPokemonData = (pre, data) => {
 };
 addSpeciesSearch();
 filterCands();
+// とくい別の表示フィルター
+candQ.insertAdjacentHTML("afterend", `<div id="specBar" style="display:flex;gap:4px;margin-bottom:8px;">${[["", "すべて"], ["きのみ", "🍒きのみ"], ["食材", "🍳食材"], ["スキル", "⚡スキル"], ["オール", "⭐オール"]]
+  .map(([v, l]) => `<button type="button" class="pks-tabbtn${v ? "" : " spec-on"}" data-spec="${v}">${l}</button>`).join("")}</div>`);
+const specBtns = [...document.querySelectorAll("#specBar button")];
+const paint = () => specBtns.forEach(b => {
+  const on = b.dataset.spec === specSel;
+  b.style.background = on ? "var(--pks-star)" : "";
+  b.style.color = on ? "#2a1f4d" : "";
+});
+specBtns.forEach(b => b.onclick = () => { specSel = b.dataset.spec; paint(); filterCands(); });
+paint();
+filterCands();
+
+// ④実績：累計エナジーの計画と実績のグラフ
+function drawChart() {
+  const w = activeWeek(), tbl = document.getElementById("dailyTbl");
+  if (!w || !tbl) return;
+  let box = document.getElementById("weekChart");
+  if (!box) { tbl.parentElement.insertAdjacentHTML("beforebegin", `<div id="weekChart" style="margin-bottom:8px;"></div>`); box = document.getElementById("weekChart"); }
+  let sum = 0;
+  const plan = w.plan.dayTot.map(v => sum += v);
+  const act = DAY_NAMES.map((_, d) => { const v = w.actual.act[d]; return v === "" || v == null || !Number.isFinite(Number(v)) ? null : Number(v); });
+  const max = Math.max(1, ...plan, ...act.filter(v => v !== null));
+  const X = d => 44 + d * 46, Y = v => 160 - v / max * 140;
+  const line = (vals, color, dash) => {
+    const pts = vals.map((v, d) => v === null ? null : [X(d), Y(v)]).filter(Boolean);
+    return `<polyline points="${pts.join(" ")}" fill="none" stroke="${color}" stroke-width="2.5" ${dash}/>` + pts.map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="3.5" fill="${color}"/>`).join("");
+  };
+  const txt = (x, y, t, a) => `<text x="${x}" y="${y}" font-size="10" fill="#9b8fc2" text-anchor="${a}">${t}</text>`;
+  const short = v => v >= 10000 ? Math.round(v / 10000).toLocaleString("ja-JP") + "万" : fmtE(v);
+  const last = act.reduce((r, v, d) => v === null ? r : d, -1);
+  box.innerHTML = `<div style="font-size:11px;"><span style="color:#ffd166;">- - 計画（累計）</span>　<span style="color:#7fd9a8;">━ 実績（累計）</span></div>
+    <svg viewBox="0 0 340 180" style="width:100%;max-width:520px;display:block;">
+    ${[0, 0.5, 1].map(r => `<line x1="40" x2="326" y1="${Y(max * r)}" y2="${Y(max * r)}" stroke="rgba(169,142,232,0.2)"/>` + txt(37, Y(max * r) + 3, short(max * r), "end")).join("")}
+    ${DAY_NAMES.map((n, d) => txt(X(d), 175, n, "middle")).join("")}
+    ${line(plan, "#ffd166", 'stroke-dasharray="5 4"')}${line(act, "#7fd9a8", "")}</svg>
+    ${last >= 0 && plan[last] > 0 ? `<div style="font-size:12px;">${DAY_NAMES[last]}曜時点：計画の${(act[last] / plan[last] * 100).toFixed(1)}%（差 ${act[last] >= plan[last] ? "+" : ""}${fmtE(act[last] - plan[last])}）</div>` : ""}`;
+}
+const _syncAct = syncActuals;
+syncActuals = () => { _syncAct(); drawChart(); };
+drawChart();
 })();
