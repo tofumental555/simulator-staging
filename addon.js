@@ -12,7 +12,8 @@ const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catc
 
 const _settings = getSettings;
 getSettings = () => Object.assign(_settings(), {
-  monday3: st.monday3, zoneType: st.type,
+  monday3: st.monday3, zoneType: st.type, camp: campTicket,
+  stage: (document.getElementById("enMode")?.selectedOptions[0]?.textContent || "").replace(/（.*）/, ""),
   carryZone: Math.min(ZMAX, Math.max(0, Number(st.zone) || 0))
 });
 
@@ -238,6 +239,19 @@ renderOptResult = (search, C, set, R, warnings, compact) => {
     warnings.push(`${z.name}の編成期間の比較（最良との差）：` + z.table.map(r => `${label(r.K)} ${r.v === top ? "★最良" : "−" + fmtE(top - r.v)}`).join("／"));
   }
   const out = _render(search, C, set, R, warnings, compact);
+  if (!compact && lastOptPlan) {   // まとめ画像に使う情報を、結果と一緒に保存する
+    const hours = simulate(search.best, C, set, false).onHours;
+    const top = C.map((c, i) => ({ c, h: hours[i] })).filter(x => x.h > 0).sort((a, b) => b.h - a.h).slice(0, 5).map(x => x.c);
+    const nick = c => !c.label || c.label.startsWith(c.name) ? c.name : `${c.name}(${c.label})`;
+    const c = top[0], sv = c && savedPokemon.find(v => v.label === c.label);
+    const nat = (list, v) => (list.find(x => x[0] === v) || [])[1] || "なし";
+    const spec = c && sv ? [nick(c), `Lv${sv.lv}／スキルLv${sv.sl}／${sv.pat}`, `スキル：${c.skillType || "なし"}`,
+      `性格↑：${nat(NATURES_UP, sv.nu)}`, `性格↓：${nat(NATURES_DOWN, sv.nd)}`,
+      `食材：${[...new Set(c.ingList.map(x => `${ING_NAMES[x[0]]}×${x[1]}`))].join("・")}`, "サブスキル：",
+      ...sv.subs.reduce((a, v, i) => { const t = `${SUB_LABELS[i]} ${v}`; if (i % 2) a[a.length - 1] += `／${t}`; else a.push(t); return a; }, [])] : [];
+    lastOptPlan.info = { stage: set.stage, camp: set.camp, members: top.map(nick), spec };
+    saveResult(lastOptHtml, RESULT_KEY, lastOptPlan);
+  }
   const el = document.getElementById("optResult");
   if (!compact && el) el.innerHTML = el.innerHTML.replace("・きのみゾーンを含む", "を含む");
   return out;
@@ -394,27 +408,34 @@ function dayTabs(grid) {
 }
 function drawCard(panel) {
   const cv = document.createElement("canvas"); cv.width = 1200; cv.height = 675;
-  const g = cv.getContext("2d");
+  const g = cv.getContext("2d"), info = lastOptPlan.info || { members: [], spec: [] };
   const text = (t, x, y, size, color, align = "left", max) => { g.font = `900 ${size}px 'Zen Maru Gothic', sans-serif`; g.fillStyle = color; g.textAlign = align; g.fillText(t, x, y, max); };
   g.fillStyle = "#1d1638"; g.fillRect(0, 0, 1200, 675);
-  text("⚡ ポケスリ エナジー最適化の結果", 50, 75, 38, "#ffe9b0");
-  text("週間エナジー（予測）", 50, 140, 26, "#9b8fc2");
-  text(fmtE(lastOptPlan.total), 50, 230, 88, "#7fd9a8", "left", 620);
+  text("⚡ ポケスリ エナジー最適化の結果", 40, 60, 36, "#ffe9b0");
+  text(info.stage === undefined ? "再計算すると詳細が表示されます" : `挑戦ステージ：${info.stage}　｜　キャンチケ：${info.camp ? "あり" : "なし"}`, 40, 108, 26, "#ece6fa", "left", 1120);
+  text("週間エナジー（予測）", 40, 165, 24, "#9b8fc2");
+  text(fmtE(lastOptPlan.total), 40, 248, 82, "#7fd9a8", "left", 580);
   [...panel.querySelectorAll(".pks-pb-row")].slice(0, 4).forEach((r, i) => {
-    text(r.children[0].textContent, 720, 135 + i * 40, 24, "#9b8fc2");
-    text(r.children[1].textContent, 1150, 135 + i * 40, 26, "#ece6fa", "right");
+    text(r.children[0].textContent, 680, 162 + i * 34, 22, "#9b8fc2");
+    text(r.children[1].textContent, 1160, 162 + i * 34, 24, "#ece6fa", "right");
   });
   const max = Math.max(1, ...lastOptPlan.dayTot);
-  lastOptPlan.dayTot.forEach((v, d) => {
-    const h = v / max * 190, x = 60 + d * 95;
-    g.fillStyle = "#a98ee8"; g.fillRect(x, 520 - h, 60, h);
-    text(DAY_NAMES[d], x + 30, 555, 24, "#ece6fa", "center");
-    text((v / 10000).toFixed(0) + "万", x + 30, 510 - h, 18, "#ffd166", "center");
+  lastOptPlan.dayTot.forEach((v, d) => {   // 細めの棒グラフ
+    const h = v / max * 180, x = 45 + d * 52;
+    g.fillStyle = "#a98ee8"; g.fillRect(x, 550 - h, 24, h);
+    text(DAY_NAMES[d], x + 12, 578, 20, "#ece6fa", "center");
+    text((v / 10000).toFixed(0) + "万", x + 12, 542 - h, 16, "#ffd166", "center", 50);
   });
-  text("主なメンバー", 760, 325, 26, "#ffd166");
-  [...panel.querySelectorAll(".pks-pb-card > .pks-pb-name")].filter(n => !n.closest(".pks-sched-grid") && n.querySelector("span")).slice(0, 5)
-    .forEach((n, i) => text(n.firstChild.textContent, 760, 370 + i * 44, 28, "#ece6fa", "left", 390));
-  text("simulator.tofumentalpapa.com", 1150, 640, 24, "#9b8fc2", "right");
+  text("主なメンバー", 430, 335, 24, "#ffd166");
+  info.members.forEach((n, i) => text(n, 430, 378 + i * 42, 23, "#ece6fa", "left", 340));
+  text("一番長く編成", 800, 335, 24, "#ffd166");
+  info.spec.forEach((t, i) => text(t, 800, 366 + i * 26, i ? 18 : 22, i ? "#ece6fa" : "#7fd9a8", "left", 370));
+  const cnt = new Map();
+  lastOptPlan.meals.forEach(m => { if (m) cnt.set(m.label, (cnt.get(m.label) || 0) + 1); });
+  const made = [...cnt.values()].reduce((a, b) => a + b, 0);
+  text(`料理作成数：${made}/21食`, 40, 620, 26, "#ffd166");
+  text([...cnt].sort((a, b) => b[1] - a[1]).map(([n, c]) => `${n}×${c}`).join("・"), 340, 620, 20, "#ece6fa", "left", 820);
+  text("simulator.tofumentalpapa.com", 1160, 660, 20, "#9b8fc2", "right");
   return cv.toDataURL("image/png");
 }
 function share(panel, box) {
