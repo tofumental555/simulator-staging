@@ -446,11 +446,16 @@ function drawCard(panel) {
     text(Math.round(v / 10000) + "万", x + 17, 552 - h, 14, d === 6 ? "#e0621c" : SUB, "center", 42);
   });
   card(386, 330, "主なメンバー", "#8f6fe0");
-  info.members.forEach((n, k) => {
+  const members = [...panel.querySelectorAll(".pks-pb-card > .pks-pb-name")].filter(el => !el.closest(".pks-sched-grid") && el.querySelector("span")).slice(0, 5).map(el => {
+    const label = el.firstChild.textContent, p = savedPokemon.find(v => v.label === label)?.p;
+    const hours = (el.parentElement.querySelector(".pks-pb-val")?.textContent || "").split("時間")[0];
+    return (!p ? label : label.startsWith(p) ? p : `${p}(${label})`) + (hours ? ` ${hours}h` : "");
+  });
+  members.forEach((n, k) => {
     const y = 396 + k * 44;
     dot(420, y, 16, ["#ffb020", "#9aa8c4", "#d99162", "#7fb8f5", "#7fd0a8"][k]);
     text(String(k + 1), 420, y + 7, 19, "#fff", "center");
-    text(n, 448, y + 8, 24, NAVY, "left", 250);
+    text(n, 448, y + 8, 22, NAVY, "left", 256);
   });
   // 料理まとめ
   const cnt = new Map();
