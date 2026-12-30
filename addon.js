@@ -379,4 +379,73 @@ function drawChart() {
 const _syncAct = syncActuals;
 syncActuals = () => { _syncAct(); drawChart(); };
 drawChart();
+// 結果：折りたたみ・曜日タブ・X投稿（まとめ画像つき）
+const res = document.getElementById("optResult");
+const btn = (t, f, cls = "pks-tabbtn") => { const b = document.createElement("button"); b.type = "button"; b.className = cls; b.textContent = t; b.onclick = f; return b; };
+function dayTabs(grid) {
+  const cards = [...grid.children], bar = document.createElement("div");
+  bar.style.cssText = "display:flex;gap:3px;margin-bottom:4px;";
+  const show = d => {
+    cards.forEach((c, i) => c.style.display = d < 0 || i === d ? "" : "none");
+    [...bar.children].forEach((b, i) => { const on = i === (d < 0 ? 7 : d); b.style.background = on ? "var(--pks-star)" : ""; b.style.color = on ? "#2a1f4d" : ""; });
+  };
+  [...DAY_NAMES, "全部"].forEach((n, i) => bar.appendChild(btn(n, () => show(i < 7 ? i : -1))));
+  grid.before(bar); show(0);
+}
+function drawCard(panel) {
+  const cv = document.createElement("canvas"); cv.width = 1200; cv.height = 675;
+  const g = cv.getContext("2d");
+  const text = (t, x, y, size, color, align = "left", max) => { g.font = `900 ${size}px 'Zen Maru Gothic', sans-serif`; g.fillStyle = color; g.textAlign = align; g.fillText(t, x, y, max); };
+  g.fillStyle = "#1d1638"; g.fillRect(0, 0, 1200, 675);
+  text("⚡ ポケスリ エナジー最適化の結果", 50, 75, 38, "#ffe9b0");
+  text("週間エナジー（予測）", 50, 140, 26, "#9b8fc2");
+  text(fmtE(lastOptPlan.total), 50, 230, 88, "#7fd9a8", "left", 620);
+  [...panel.querySelectorAll(".pks-pb-row")].slice(0, 4).forEach((r, i) => {
+    text(r.children[0].textContent, 720, 135 + i * 40, 24, "#9b8fc2");
+    text(r.children[1].textContent, 1150, 135 + i * 40, 26, "#ece6fa", "right");
+  });
+  const max = Math.max(1, ...lastOptPlan.dayTot);
+  lastOptPlan.dayTot.forEach((v, d) => {
+    const h = v / max * 190, x = 60 + d * 95;
+    g.fillStyle = "#a98ee8"; g.fillRect(x, 520 - h, 60, h);
+    text(DAY_NAMES[d], x + 30, 555, 24, "#ece6fa", "center");
+    text((v / 10000).toFixed(0) + "万", x + 30, 510 - h, 18, "#ffd166", "center");
+  });
+  text("主なメンバー", 760, 325, 26, "#ffd166");
+  [...panel.querySelectorAll(".pks-pb-card > .pks-pb-name")].filter(n => !n.closest(".pks-sched-grid") && n.querySelector("span")).slice(0, 5)
+    .forEach((n, i) => text(n.firstChild.textContent, 760, 370 + i * 44, 28, "#ece6fa", "left", 390));
+  text("simulator.tofumentalpapa.com", 1150, 640, 24, "#9b8fc2", "right");
+  return cv.toDataURL("image/png");
+}
+function share(panel, box) {
+  const url = drawCard(panel);
+  const msg = `ポケスリの編成を最適化⚡\n週間エナジー予測 ${fmtE(lastOptPlan.total)}\nhttps://simulator.tofumentalpapa.com/optimizer.html\n#ポケスリ #ポケモンスリープ`;
+  box.innerHTML = `<img src="${url}" alt="まとめ画像" style="width:100%;border-radius:10px;margin-top:8px;"><p class="pks-note">画像は長押しで保存できます。</p>`;
+  const bytes = Uint8Array.from(atob(url.split(",")[1]), c => c.charCodeAt(0));
+  const file = new File([bytes], "pokesleep_result.png", { type: "image/png" });
+  if (navigator.canShare?.({ files: [file] })) navigator.share({ files: [file], text: msg }).catch(() => {});
+  else window.open("https://twitter.com/intent/tweet?text=" + encodeURIComponent(msg), "_blank");
+}
+function fold() {
+  const panel = res.querySelector(":scope > .pks-panel");
+  if (!panel || panel.dataset.folded) return;
+  panel.dataset.folded = "1";
+  if (lastOptPlan) {
+    const box = document.createElement("div"), b = btn("𝕏 まとめ画像をつけて投稿", () => share(panel, box), "pks-btn-secondary");
+    panel.querySelector(".pks-surplus")?.after(b, box);
+  }
+  const notes = panel.lastElementChild;
+  if (notes?.classList.contains("pks-extra-item")) notes.insertAdjacentHTML("beforebegin", `<div class="pks-result-section-title">注意書き</div>`);
+  [...panel.querySelectorAll(":scope > .pks-result-section-title")].forEach(title => {
+    const d = document.createElement("details"), sum = document.createElement("summary");
+    d.className = "pks-details"; sum.textContent = title.textContent; d.appendChild(sum);
+    d.open = title.textContent.includes("編成と献立");
+    while (title.nextElementSibling && !title.nextElementSibling.classList.contains("pks-result-section-title")) d.appendChild(title.nextElementSibling);
+    title.replaceWith(d);
+  });
+  const grid = panel.querySelector(".pks-sched-grid");
+  if (grid) dayTabs(grid);
+}
+new MutationObserver(fold).observe(res, { childList: true });
+fold();
 })();
