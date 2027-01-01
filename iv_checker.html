@@ -5,8 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>個体値チェッカー｜ポケモンスリープ攻略</title>
 <style>
+@import url('https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;700;900&display=swap');
 *{box-sizing:border-box;margin:0;padding:0}
-body{font-family:sans-serif;background:#1d1638;color:#ece6fa;padding:20px 14px 60px}
+body{font-family:'Zen Maru Gothic',sans-serif;background:#1d1638;color:#ece6fa;padding:20px 14px 60px}
 main{max-width:520px;margin:0 auto}
 h1{font-size:21px;margin-bottom:12px}
 .box{background:#2a2050;border:1px solid rgba(169,142,232,.3);border-radius:16px;padding:14px;margin-bottom:12px}
@@ -29,7 +30,12 @@ a{color:#ffd166}
 </head>
 <body>
 <main>
-<p style="margin-bottom:10px;font-size:13px"><a href="index.html">← 食材シミュレーター</a>　<a href="optimizer.html">エナジー最適化</a></p>
+<div style="display:flex;align-items:center;gap:8px;font-size:11px;font-weight:800;letter-spacing:0.12em;color:#ffd166;margin-bottom:8px;">✦ POKEMON SLEEP TOOLS</div>
+<div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-bottom:20px;">
+  <a href="index.html" style="padding:8px 16px;border-radius:8px;font-family:'Zen Maru Gothic',sans-serif;font-size:13px;text-decoration:none;box-shadow:0 2px 4px rgba(0,0,0,0.2);background:#ff9f1c;color:#2a1f4d;font-weight:800;">← 食材シミュレーター</a>
+  <a href="optimizer.html" style="padding:8px 16px;border-radius:8px;font-family:'Zen Maru Gothic',sans-serif;font-size:13px;text-decoration:none;box-shadow:0 2px 4px rgba(0,0,0,0.2);background:#6a4cff;color:#fff;font-weight:700;">エナジー最適化</a>
+  <a href="https://www.tofumentalpapa.com/entry/pksl_homepage" style="padding:8px 16px;border-radius:8px;font-family:'Zen Maru Gothic',sans-serif;font-size:13px;text-decoration:none;box-shadow:0 2px 4px rgba(0,0,0,0.2);background:#00a86b;color:#fff;font-weight:700;">ブログ</a>
+</div>
 <h1>🔍 個体値チェッカー</h1>
 <div class="box">
   <input type="text" id="q" placeholder="🔍 ポケモン名で検索（例：ピカ）">
@@ -224,7 +230,7 @@ function judge(c) {
     <div style="font-weight:900;color:#ffd166">${title(c)}　Lv${lv}（サブスキル${k}個）</div>
     <div class="note">最高個体に対して</div><div class="big">${max > 0 ? (mine / max * 100).toFixed(1) : "0"}%</div>
     <div>あなたの個体：${fmt(mine)} ／ 最高：${fmt(max)}</div>
-    <div style="margin-top:10px;font-size:18px">順位：<b style="color:#ffd166">${(better + 1).toLocaleString("ja-JP")}位</b> ／ ${total.toLocaleString("ja-JP")}通り中</div>
+    <div style="margin-top:10px;font-size:18px">順位：<b style="color:#ffd166">${(better + 1).toLocaleString("ja-JP")}位</b> ／ ${total.toLocaleString("ja-JP")}通り中（<b style="color:#ffd166">上位${topPct(better + 1, total)}%</b>）</div>
     <div style="margin-top:8px">この個体以上が出る確率${sel === "all" ? "" : `（${sel}の中で）`}：<b style="color:#ffd166">${pct(prob)}%</b>${prob > 0 ? `（約${Math.max(1, Math.round(1 / prob)).toLocaleString("ja-JP")}匹に1匹）` : ""}</div>
     ${sel === "all" ? "" : `<div>配列の出現率も含めると：<b>${pct(prob / patterns(p).length)}%</b></div>`}
     <div class="note" style="margin-top:10px;color:#ece6fa">あなたの個体：食材配列 ${sel === "all" ? "全配列の平均" : sel}／性格↑ ${label(PKS.NATURES_UP, c.nu)}／性格↓ ${label(PKS.NATURES_DOWN, c.nd)}<br>サブ ${c.subs.slice(0, k).map((x, i) => `Lv${SLOTS[i]} ${x}`).join("・") || "なし"}</div>
@@ -240,6 +246,8 @@ function showLevel() {
   $("lvNote").textContent = `Lv${level()}で解放されるサブスキル：${n ? n + "個（" + SLOTS.slice(0, n).map(x => "Lv" + x).join("・") + "の枠）" : "なし"}`;
   [...$("lvs").children].forEach(b => b.classList.toggle("on", Number(b.dataset.v) === level()));
 }
+// 順位を上位%に（0.1%未満は有効数字2桁）
+const topPct = (rank, total) => { const x = rank / total * 100; return x >= 0.1 ? x.toFixed(1) : x.toPrecision(2); };
 function drawList() {
   $("cmp").innerHTML = LIST.length ? `<div class="box">${LIST.map((c, i) => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;font-size:13px">
     <span><b>${i + 1}. ${title(c)}</b><br><span class="note">${c.pat === "all" ? "全配列" : c.pat}／${c.subs.filter(x => x !== "その他").join("・") || "サブなし"}</span></span>
@@ -259,7 +267,7 @@ async function run() {
   const table = res.length < 2 ? "" : `<div class="box"><b>ランキング（${$("key").selectedOptions[0].textContent}${key === "ing" ? "・" + $("imode").selectedOptions[0].textContent + ($("imode").value === "one" ? "：" + $("ingName").value : "") : ""}）</b>${res.map((r, i) => `<div style="margin-top:10px;font-size:13px">
     <b>${i + 1}位　${title(r.c)}</b>　${r.fmt}
     <div style="height:10px;border-radius:5px;background:#161029"><div style="height:100%;border-radius:5px;background:#7fd9a8;width:${r.mine / top * 100}%"></div></div>
-    ${key === "energy" ? `<span class="note">同種内：最高の${(r.ratio * 100).toFixed(1)}%・${r.rank.toLocaleString("ja-JP")}位／${r.total.toLocaleString("ja-JP")}通り</span>` : ""}</div>`).join("")}</div>`;
+    ${key === "energy" ? `<span class="note">同種内：最高の${(r.ratio * 100).toFixed(1)}%・${r.rank.toLocaleString("ja-JP")}位／${r.total.toLocaleString("ja-JP")}通り（上位${topPct(r.rank, r.total)}%）</span>` : ""}</div>`).join("")}</div>`;
   $("out").innerHTML = table + res.map(r => r.none ? `<div class="box">${title(r.c)}：この基準の食材は持ってきません</div>` : r.html).join("");
 }
 
