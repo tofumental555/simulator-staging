@@ -43,8 +43,10 @@ a{color:#ffd166}
   <div id="subs" class="row"></div>
   <div class="row">
     <div><label>評価基準</label><select id="key"><option value="energy">エナジー（きのみ＋食材＋スキル）</option><option value="ing">食材数</option><option value="skill">スキル発動回数</option></select></div>
-    <div><label>評価レベル</label><select id="lv"><option>10</option><option>25</option><option selected>50</option><option>70</option><option>80</option></select></div>
+    <div><label>評価レベル（数値入力可）</label><input type="number" id="lv" min="1" max="100" value="50" inputmode="numeric" style="width:100%;padding:9px;border-radius:9px;background:#161029;color:#ece6fa;border:1px solid rgba(169,142,232,.4);font-size:16px"></div>
   </div>
+  <div class="chips" id="lvs"><button type="button" data-v="10">Lv10</button><button type="button" data-v="25">Lv25</button><button type="button" data-v="50">Lv50</button><button type="button" data-v="60">Lv60</button><button type="button" data-v="70">Lv70</button><button type="button" data-v="80">Lv80</button></div>
+  <div class="note" id="lvNote"></div>
   <div id="ingBox" style="display:none"><label>食材の集計方法</label><select id="imode"><option value="count">全食材の個数</option><option value="one">特定の食材の個数</option><option value="energy">全食材のエナジー</option></select>
   <div id="oneBox" style="display:none"><label>集計する食材</label><select id="ingName"></select></div></div>
   <label>チームのおてぼ（自分以外の4体のうち何体が持っているか）</label><select id="team"><option value="0">0体</option><option value="1">1体</option><option value="2">2体</option><option value="3">3体</option><option value="4">4体</option></select>
@@ -198,7 +200,7 @@ function subSets(k, goldSlots) {
 }
 
 function judge(c) {
-  const p = DB.find(x => x.name === c.name), key = $("key").value, lv = Number($("lv").value), tap = $("tap").checked;
+  const p = DB.find(x => x.name === c.name), key = $("key").value, lv = level(), tap = $("tap").checked;
   
   const k = SLOTS.filter(x => x <= lv).length;
   const base = { p: p.name, lv, sl: 6 }, evo = $("slm").value === "evo" ? c.evo : null;
@@ -219,7 +221,7 @@ function judge(c) {
   const fmt = v => key === "energy" || (key === "ing" && $("imode").value === "energy") ? Math.round(v).toLocaleString("ja-JP") : key === "skill" ? `${v.toFixed(2)}回/日` : `${v.toFixed(1)}個/日`;
   const pct = x => x >= 0.01 ? (x * 100).toFixed(1) : (x * 100).toPrecision(2);
   const html = `<div class="box">
-    <div style="font-weight:900;color:#ffd166">${title(c)}</div>
+    <div style="font-weight:900;color:#ffd166">${title(c)}　Lv${lv}（サブスキル${k}個）</div>
     <div class="note">最高個体に対して</div><div class="big">${max > 0 ? (mine / max * 100).toFixed(1) : "0"}%</div>
     <div>あなたの個体：${fmt(mine)} ／ 最高：${fmt(max)}</div>
     <div style="margin-top:10px;font-size:18px">順位：<b style="color:#ffd166">${(better + 1).toLocaleString("ja-JP")}位</b> ／ ${total.toLocaleString("ja-JP")}通り中</div>
@@ -231,6 +233,12 @@ function judge(c) {
 
 const current = () => ({ name: chosen, pat: $("pat").value, nu: $("nu").value, nd: $("nd").value, subs: [0, 1, 2, 3, 4].map(i => $("s" + i).value), evo: Number($("evo").value) });
 const title = c => c.label && c.label !== c.name ? `${c.name}（${c.label}）` : c.name;
+const level = () => Math.min(100, Math.max(1, Math.round(Number($("lv").value)) || 50));
+function showLevel() {
+  const n = SLOTS.filter(x => x <= level()).length;
+  $("lvNote").textContent = `Lv${level()}で解放されるサブスキル：${n ? n + "個（" + SLOTS.slice(0, n).map(x => "Lv" + x).join("・") + "の枠）" : "なし"}`;
+  [...$("lvs").children].forEach(b => b.classList.toggle("on", Number(b.dataset.v) === level()));
+}
 function drawList() {
   $("cmp").innerHTML = LIST.length ? `<div class="box">${LIST.map((c, i) => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;font-size:13px">
     <span><b>${i + 1}. ${title(c)}</b><br><span class="note">${c.pat === "all" ? "全配列" : c.pat}／${c.subs.filter(x => x !== "その他").join("・") || "サブなし"}</span></span>
@@ -286,6 +294,9 @@ async function init() {
         nu: v.nu, nd: v.nd, subs: v.subs.slice(), evo: Number($("evo").value) });
       drawList();
     };
+    $("lvs").onclick = e => { const b = e.target.closest("button"); if (b) { $("lv").value = b.dataset.v; showLevel(); } };
+    $("lv").oninput = showLevel;
+    showLevel();
     $("add").onclick = () => { if (LIST.length >= 10) return; LIST.push(current()); drawList(); };
     $("cmp").onclick = e => { const b = e.target.closest("button"); if (!b) return; LIST.splice(Number(b.dataset.i), 1); drawList(); };
     $("go").onclick = async () => {
