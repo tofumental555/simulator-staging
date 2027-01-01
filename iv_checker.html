@@ -17,6 +17,14 @@ button{width:100%;padding:13px;border:0;border-radius:12px;background:#ffd166;co
 .big{font-size:40px;font-weight:900;color:#7fd9a8}
 .note{font-size:11px;color:#9b8fc2;line-height:1.8}
 a{color:#ffd166}
+.chips{display:flex;gap:4px;margin:8px 0}
+.chips button{padding:8px 2px;font-size:12px;background:#161029;color:#b3a8d8}
+.chips button.on{background:#ffd166;color:#2a1f4d}
+#list{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;max-height:300px;overflow-y:auto}
+#list button{background:#161029;color:#ece6fa;font-size:11px;padding:8px 2px;border:2px solid transparent}
+#list button.on{border-color:#ffd166;background:#3a2d6b}
+.ico{display:flex;align-items:center;justify-content:center;width:40px;height:40px;margin:0 auto 4px;border-radius:50%;font-size:19px;border:2px solid rgba(255,255,255,.35)}
+.chk{display:flex;gap:14px;flex-wrap:wrap;font-size:13px}
 </style>
 </head>
 <body>
@@ -24,8 +32,10 @@ a{color:#ffd166}
 <p style="margin-bottom:10px;font-size:13px"><a href="index.html">← 食材シミュレーター</a>　<a href="optimizer.html">エナジー最適化</a></p>
 <h1>🔍 個体値チェッカー</h1>
 <div class="box">
-  <label>ポケモン名で絞り込み</label><input type="text" id="q" placeholder="例：ピカチュウ">
-  <label>ポケモン</label><select id="p"></select>
+  <input type="text" id="q" placeholder="🔍 ポケモン名で検索（例：ピカ）">
+  <div class="chips" id="spec"></div>
+  <div id="list"></div>
+  <div id="sel" style="margin-top:8px;font-weight:900;color:#ffd166"></div>
   <div class="row"><div><label>性格↑</label><select id="nu"></select></div><div><label>性格↓</label><select id="nd"></select></div></div>
   <label>食材配列</label><select id="pat"></select>
   <div id="subs" class="row"></div>
@@ -33,38 +43,49 @@ a{color:#ffd166}
     <div><label>評価基準</label><select id="key"><option value="energy">エナジー（きのみ＋食材）</option><option value="ing">食材数</option><option value="skill">スキル発動回数</option></select></div>
     <div><label>評価レベル</label><select id="lv"><option>10</option><option>25</option><option selected>50</option><option>70</option><option>80</option></select></div>
   </div>
+  <label><input type="checkbox" id="noPat"> 食材配列を考慮しない（選んだ配列に固定して比べる）</label>
   <label><input type="checkbox" id="tap"> 睡眠中も毎分タップする</label>
+  <label style="margin-top:12px">サブスキル抽選前提：金スキル確定にする枠</label>
+  <div class="chk"><span><input type="checkbox" class="gold" value="0"> Lv10</span><span><input type="checkbox" class="gold" value="1"> Lv25</span><span><input type="checkbox" class="gold" value="2"> Lv50</span></div>
 </div>
 <button id="go" disabled>読み込み中…</button>
 <div id="out" style="margin-top:12px"></div>
 <p class="note">
 ・1日（起床15.5時間＋睡眠8.5時間）、げんき81以上で計算した目安です。キャンプチケットとフィールドボーナスは含みません。<br>
 ・エナジーは、きのみと食材の基礎エナジーの合計です。料理の倍率とスキルの効果は含みません。<br>
-・出現確率は、性格25種・サブスキル17種（重複なし）・食材配列がそれぞれ均等に出る仮定の参考値です。ゲームの実際の確率とは異なります。
+・サブスキルの出現率は、白12.5％・青6％・金2％（1種あたり）とし、取得済みを除いて枠ごとに抽選します。金確定の枠は、残りの金スキル（全7種）から均等に抽選します。<br>
+・性格25種と食材配列は、それぞれ均等に出る仮定です。
 </p>
 </main>
 <script src="calc.js?v=7.0"></script>
 <script>
 const $ = id => document.getElementById(id);
-const SLOTS = [10, 25, 50, 70, 80], TOTAL_SUBS = 17;
+const SLOTS = [10, 25, 50, 70, 80];
+const RATE = { gold: 2, blue: 6, white: 12.5 }, COUNT = { gold: 7, blue: 6, white: 4 };
+const TYPES = "ノーマル ほのお みず でんき くさ こおり かくとう どく じめん ひこう エスパー むし いわ ゴースト ドラゴン あく はがね フェアリー".split(" ");
+const TCOL = "#9a9a8a #e8663c #4c8fe0 #e5b800 #55a84a #5cc3cf #c9503f #9d55b5 #b98d4a #7f9fe0 #e8608e #8ea52a #a99a5c #6c5a9e #5a64d6 #6a554c #6f97a8 #e88bc0".split(" ");
+const SPEC = { "きのみ": "🍒", "食材": "🍳", "スキル": "⚡", "オール": "⭐" };
+let chosen = "", spec = "";
 let DB = [], EN = null;
 const opt = (v, l) => `<option value="${v}">${l}</option>`;
 const kana = t => t.replace(/[ぁ-ゖ]/g, c => String.fromCharCode(c.charCodeAt(0) + 96));
-const comb = (n, k) => { if (k < 0 || k > n) return 0; let r = 1; for (let i = 1; i <= k; i++) r = r * (n - k + i) / i; return r; };
-const species = () => DB.find(p => p.name === $("p").value);
+const species = () => DB.find(p => p.name === chosen);
 const patterns = p => PKS.PATTERNS.filter(x => p.ingredientC || !x.endsWith("c"));
 
 function fill() {
-  const list = DB.filter(p => kana(p.name).includes(kana($("q").value.trim())));
-  if (list.length) $("p").innerHTML = list.map(p => opt(p.name, p.name)).join("");
-  onSpecies();
+  const q = kana($("q").value.trim());
+  $("list").innerHTML = DB.filter(p => kana(p.name).includes(q) && (!spec || p.category === spec)).map(p =>
+    `<button type="button" data-n="${p.name}" class="${p.name === chosen ? "on" : ""}"><span class="ico" style="background:${TCOL[TYPES.indexOf(p.type)] || "#777"}">${SPEC[p.category] || "⭐"}</span>${p.name}</button>`).join("") || "該当なし";
 }
-function onSpecies() {
+function onSpecies(name) {
+  chosen = name;
   const p = species(), cur = $("pat").value;
   if (!p) return;
+  $("sel").textContent = `選択中：${p.name}（${p.type}・${p.category}）`;
   $("pat").innerHTML = patterns(p).map(x => opt(x, x)).join("");
   if (patterns(p).includes(cur)) $("pat").value = cur;
   $("out").innerHTML = "";
+  fill();
 }
 
 // 1個体の1日あたりの成績
@@ -101,16 +122,34 @@ function natures() {
   return [...m].map(([k, w]) => ({ nu: k.split(",")[0], nd: k.split(",")[1], w }));
 }
 
-// サブスキルの組み合わせ（影響しないものは「その他」にまとめて重み付け）
-function subSets(k) {
-  const rel = PKS.SUB_SKILLS.filter(s => s !== "その他"), others = TOTAL_SUBS - rel.length, out = [];
-  const walk = (start, set) => {
-    const w = comb(others, k - set.length) / comb(TOTAL_SUBS, k);
-    if (w > 0) out.push({ subs: [0, 1, 2, 3, 4].map(i => set[i] || "その他"), w });
-    if (set.length < k) for (let i = start; i < rel.length; i++) walk(i + 1, set.concat(rel[i]));
-  };
-  walk(0, []);
-  return out;
+// サブスキルの希少度
+const rarity = n => /きのみの数|おてぼ|睡眠|げんき|かけら|リサーチ|レベル.*M/.test(n) ? "gold" : /レベル/.test(n) ? "blue" : /S$/.test(n) ? "white" : "blue";
+// k枠ぶんを順に抽選した確率。影響しないスキルは希少度ごとの個数だけ持つ
+function subSets(k, goldSlots) {
+  const rel = PKS.SUB_SKILLS.filter(s => s !== "その他");
+  let states = new Map([["|0,0,0", 1]]);
+  const R = ["gold", "blue", "white"];
+  const other = R.map(r => COUNT[r] - rel.filter(s => rarity(s) === r).length);
+  for (let slot = 0; slot < k; slot++) {
+    const next = new Map(), gold = goldSlots.includes(slot);
+    for (const [key, w] of states) {
+      const [a, b] = key.split("|"), set = a ? a.split(",") : [], used = b.split(",").map(Number);
+      const cand = [];
+      rel.forEach(s => { if (!set.includes(s)) cand.push([rarity(s), s]); });
+      R.forEach((r, i) => { for (let n = used[i]; n < other[i]; n++) cand.push([r, null, i]); });
+      const ok = cand.filter(c => !gold || c[0] === "gold");
+      const total = ok.reduce((t, c) => t + (gold ? 1 : RATE[c[0]]), 0);
+      for (const [r, name, i] of ok) {
+        const u = used.slice(); if (!name) u[i]++;
+        const id = (name ? set.concat(name).sort() : set).join(",") + "|" + u.join(",");
+        next.set(id, (next.get(id) || 0) + w * (gold ? 1 : RATE[r]) / total);
+      }
+    }
+    states = next;
+  }
+  const merged = new Map();
+  for (const [key, w] of states) { const a = key.split("|")[0]; merged.set(a, (merged.get(a) || 0) + w); }
+  return [...merged].map(([a, w]) => { const set = a ? a.split(",") : []; return { subs: [0, 1, 2, 3, 4].map(i => set[i] || "その他"), w }; });
 }
 
 function run() {
@@ -119,7 +158,8 @@ function run() {
   const k = SLOTS.filter(x => x <= lv).length;
   const base = { p: p.name, lv, sl: 6 };
   const mine = evaluate(p, Object.assign({}, base, { pat: $("pat").value, nu: $("nu").value, nd: $("nd").value, subs: [0, 1, 2, 3, 4].map(i => $("s" + i).value) }), key, tap);
-  const pats = patterns(p), sets = subSets(k), nats = natures();
+  const pats = $("noPat").checked ? [$("pat").value] : patterns(p);
+  const sets = subSets(k, [...document.querySelectorAll(".gold:checked")].map(x => Number(x.value))), nats = natures();
   let max = -1, best = null, prob = 0;
   for (const pat of pats) for (const s of sets) for (const n of nats) {
     const ind = Object.assign({}, base, { pat, nu: n.nu, nd: n.nd, subs: s.subs });
@@ -146,9 +186,12 @@ async function init() {
     $("nd").innerHTML = PKS.NATURES_DOWN.map(x => opt(x[0], x[1])).join("");
     $("subs").innerHTML = SLOTS.map((l, i) => `<div><label>サブスキル Lv${l}</label><select id="s${i}">${PKS.SUB_SKILLS.map(s => opt(s, s)).join("")}</select></div>`).join("");
     for (let i = 0; i < 5; i++) $("s" + i).value = "その他";
-    fill();
+    const chips = [["", "すべて"], ["きのみ", "🍒きのみ"], ["食材", "🍳食材"], ["スキル", "⚡スキル"], ["オール", "⭐オール"]];
+    $("spec").innerHTML = chips.map(([v, l]) => `<button type="button" data-v="${v}" class="${v ? "" : "on"}">${l}</button>`).join("");
+    $("spec").onclick = e => { const b = e.target.closest("button"); if (!b) return; spec = b.dataset.v; [...$("spec").children].forEach(x => x.classList.toggle("on", x === b)); fill(); };
+    $("list").onclick = e => { const b = e.target.closest("button"); if (!b) return; const top = $("list").scrollTop; onSpecies(b.dataset.n); $("list").scrollTop = top; };
     $("q").oninput = fill;
-    $("p").onchange = onSpecies;
+    onSpecies(DB[0].name);
     $("go").onclick = () => { $("go").textContent = "計算中…"; setTimeout(() => { try { run(); } catch (e) { $("out").textContent = "計算エラー：" + e.message; } $("go").textContent = "判定する"; }, 30); };
     $("go").disabled = false;
     $("go").textContent = "判定する";
