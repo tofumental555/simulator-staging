@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>個体値チェッカー｜ポケモンスリープ攻略</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:sans-serif;background:#1d1638;color:#ece6fa;padding:20px 14px 60px}
+main{max-width:520px;margin:0 auto}
+h1{font-size:21px;margin-bottom:12px}
+.box{background:#2a2050;border:1px solid rgba(169,142,232,.3);border-radius:16px;padding:14px;margin-bottom:12px}
+label{display:block;font-size:11px;color:#b3a8d8;margin:8px 0 3px}
+select,input[type=text]{width:100%;padding:9px;border-radius:9px;background:#161029;color:#ece6fa;border:1px solid rgba(169,142,232,.4);font-size:14px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+button{width:100%;padding:13px;border:0;border-radius:12px;background:#ffd166;color:#2a1f4d;font-weight:900;font-size:15px}
+.big{font-size:40px;font-weight:900;color:#7fd9a8}
+.note{font-size:11px;color:#9b8fc2;line-height:1.8}
+a{color:#ffd166}
+</style>
+</head>
+<body>
+<main>
+<p style="margin-bottom:10px;font-size:13px"><a href="index.html">← 食材シミュレーター</a>　<a href="optimizer.html">エナジー最適化</a></p>
+<h1>🔍 個体値チェッカー</h1>
+<div class="box">
+  <label>ポケモン名で絞り込み</label><input type="text" id="q" placeholder="例：ピカチュウ">
+  <label>ポケモン</label><select id="p"></select>
+  <div class="row"><div><label>性格↑</label><select id="nu"></select></div><div><label>性格↓</label><select id="nd"></select></div></div>
+  <label>食材配列</label><select id="pat"></select>
+  <div id="subs" class="row"></div>
+  <div class="row">
+    <div><label>評価基準</label><select id="key"><option value="energy">エナジー（きのみ＋食材）</option><option value="ing">食材数</option><option value="skill">スキル発動回数</option></select></div>
+    <div><label>評価レベル</label><select id="lv"><option>10</option><option>25</option><option selected>50</option><option>70</option><option>80</option></select></div>
+  </div>
+  <label><input type="checkbox" id="tap"> 睡眠中も毎分タップする</label>
+</div>
+<button id="go" disabled>読み込み中…</button>
+<div id="out" style="margin-top:12px"></div>
+<p class="note">
+・1日（起床15.5時間＋睡眠8.5時間）、げんき81以上で計算した目安です。キャンプチケットとフィールドボーナスは含みません。<br>
+・エナジーは、きのみと食材の基礎エナジーの合計です。料理の倍率とスキルの効果は含みません。<br>
+・出現確率は、性格25種・サブスキル17種（重複なし）・食材配列がそれぞれ均等に出る仮定の参考値です。ゲームの実際の確率とは異なります。
+</p>
+</main>
+<script src="calc.js?v=7.0"></script>
+<script>
+const $ = id => document.getElementById(id);
+const SLOTS = [10, 25, 50, 70, 80], TOTAL_SUBS = 17;
+let DB = [], EN = null;
+const opt = (v, l) => `<option value="${v}">${l}</option>`;
+const kana = t => t.replace(/[ぁ-ゖ]/g, c => String.fromCharCode(c.charCodeAt(0) + 96));
+const comb = (n, k) => { if (k < 0 || k > n) return 0; let r = 1; for (let i = 1; i <= k; i++) r = r * (n - k + i) / i; return r; };
+const species = () => DB.find(p => p.name === $("p").value);
+const patterns = p => PKS.PATTERNS.filter(x => p.ingredientC || !x.endsWith("c"));
+
+function fill() {
+  const list = DB.filter(p => kana(p.name).includes(kana($("q").value.trim())));
+  if (list.length) $("p").innerHTML = list.map(p => opt(p.name, p.name)).join("");
+  onSpecies();
+}
+function onSpecies() {
+  const p = species(), cur = $("pat").value;
+  if (!p) return;
+  $("pat").innerHTML = patterns(p).map(x => opt(x, x)).join("");
+  if (patterns(p).includes(cur)) $("pat").value = cur;
+  $("out").innerHTML = "";
+}
+
+// 1個体の1日あたりの成績
+function evaluate(p, ind, key, tap) {
+  const st = PKS.pokemonStats(p, ind, { camp: false, campSpeed: 1, campInv: 1, timeMult: 1, ingPlus: 0, invPlus: 0, skillRateMult: 1, extraPerHelp: 0 });
+  const n = st.cnt;
+  const speed = Math.min(n("おてスピM") * 0.14 + n("おてスピS") * 0.07 + n("おてぼ") * 0.05, 0.35);
+  const perHour = 3600 / (st.baseTime * (1 - speed) * 0.45);
+  const awake = 15.5 * perHour, night = 8.5 * perHour;
+  const nightOk = tap ? night : Math.min(night, st.helpsUntilFull);
+  const ingHelps = awake + nightOk;
+  if (key === "skill") {
+    const cap = p.category === "スキル" || p.category === "オール" ? 2 : 1;
+    const sleep = nightOk * st.skillRate;
+    return awake * st.skillRate + (tap ? sleep : Math.min(sleep, cap));
+  }
+  const perIng = st.ingList.reduce((a, x) => a + x[1], 0);
+  if (key === "ing") return ingHelps * st.fr * perIng;
+  const b = (EN.berry.types.find(t => t.jp === p.type) || {}).base || 0;
+  const berry = Math.max(b + ind.lv - 1, Math.round(b * Math.pow(1.025, ind.lv - 1)));
+  const ingE = st.ingList.reduce((a, x) => a + x[1] * ((EN.ingredients.find(i => i.jp === x[0]) || {}).base || 0), 0);
+  return ((ingHelps * (1 - st.fr) + (night - nightOk)) * st.bp) * berry + ingHelps * st.fr * ingE;
+}
+
+// 性格25種を、計算上の↑↓の組にまとめる（EXPは影響なし）
+function natures() {
+  const kinds = [["speedUp", "speedDown"], ["healUp", "healDown"], ["foodUp", "foodDown"], ["skillUp", "skillDown"], ["other", "other"]];
+  const m = new Map();
+  kinds.forEach((u, i) => kinds.forEach((d, j) => {
+    const key = i === j ? "other,other" : `${u[0]},${d[1]}`;
+    if (i === j && m.has(key) && i > 4) return;
+    m.set(key, (m.get(key) || 0) + 1 / 25);
+  }));
+  return [...m].map(([k, w]) => ({ nu: k.split(",")[0], nd: k.split(",")[1], w }));
+}
+
+// サブスキルの組み合わせ（影響しないものは「その他」にまとめて重み付け）
+function subSets(k) {
+  const rel = PKS.SUB_SKILLS.filter(s => s !== "その他"), others = TOTAL_SUBS - rel.length, out = [];
+  const walk = (start, set) => {
+    const w = comb(others, k - set.length) / comb(TOTAL_SUBS, k);
+    if (w > 0) out.push({ subs: [0, 1, 2, 3, 4].map(i => set[i] || "その他"), w });
+    if (set.length < k) for (let i = start; i < rel.length; i++) walk(i + 1, set.concat(rel[i]));
+  };
+  walk(0, []);
+  return out;
+}
+
+function run() {
+  const p = species(), key = $("key").value, lv = Number($("lv").value), tap = $("tap").checked;
+  if (!p) return;
+  const k = SLOTS.filter(x => x <= lv).length;
+  const base = { p: p.name, lv, sl: 6 };
+  const mine = evaluate(p, Object.assign({}, base, { pat: $("pat").value, nu: $("nu").value, nd: $("nd").value, subs: [0, 1, 2, 3, 4].map(i => $("s" + i).value) }), key, tap);
+  const pats = patterns(p), sets = subSets(k), nats = natures();
+  let max = -1, best = null, prob = 0;
+  for (const pat of pats) for (const s of sets) for (const n of nats) {
+    const ind = Object.assign({}, base, { pat, nu: n.nu, nd: n.nd, subs: s.subs });
+    const v = evaluate(p, ind, key, tap), w = s.w * n.w / pats.length;
+    if (v > max) { max = v; best = ind; }
+    if (v >= mine * (1 - 1e-9)) prob += w;
+  }
+  const label = (list, v) => (list.find(x => x[0] === v) || [])[1] || v;
+  const fmt = v => key === "energy" ? Math.round(v).toLocaleString("ja-JP") : v.toFixed(key === "skill" ? 2 : 1);
+  const pct = x => x >= 0.01 ? (x * 100).toFixed(1) : (x * 100).toPrecision(2);
+  $("out").innerHTML = `<div class="box">
+    <div class="note">最高個体に対して</div><div class="big">${max > 0 ? (mine / max * 100).toFixed(1) : "0"}%</div>
+    <div>あなたの個体：${fmt(mine)} ／ 最高：${fmt(max)}</div>
+    <div style="margin-top:10px">この個体以上が出る確率：<b style="color:#ffd166">${pct(prob)}%</b>${prob > 0 ? `（約${Math.max(1, Math.round(1 / prob)).toLocaleString("ja-JP")}匹に1匹）` : ""}</div>
+    <div class="note" style="margin-top:10px">最高個体の例：食材配列 ${best.pat}／性格↑ ${label(PKS.NATURES_UP, best.nu)}／性格↓ ${label(PKS.NATURES_DOWN, best.nd)}<br>サブ ${best.subs.slice(0, k).join("・")}</div></div>`;
+}
+
+async function init() {
+  try {
+    DB = PKS.normalizeDB(await (await fetch("pokemon_data.json")).json()).filter(p => p.helpTime > 0 && !p.mewIngredients);
+    EN = await (await fetch("energy_data.json")).json();
+    PKS.deepNorm(EN);
+    $("nu").innerHTML = PKS.NATURES_UP.map(x => opt(x[0], x[1])).join("");
+    $("nd").innerHTML = PKS.NATURES_DOWN.map(x => opt(x[0], x[1])).join("");
+    $("subs").innerHTML = SLOTS.map((l, i) => `<div><label>サブスキル Lv${l}</label><select id="s${i}">${PKS.SUB_SKILLS.map(s => opt(s, s)).join("")}</select></div>`).join("");
+    for (let i = 0; i < 5; i++) $("s" + i).value = "その他";
+    fill();
+    $("q").oninput = fill;
+    $("p").onchange = onSpecies;
+    $("go").onclick = () => { $("go").textContent = "計算中…"; setTimeout(() => { try { run(); } catch (e) { $("out").textContent = "計算エラー：" + e.message; } $("go").textContent = "判定する"; }, 30); };
+    $("go").disabled = false;
+    $("go").textContent = "判定する";
+  } catch (e) {
+    $("go").textContent = "データを読み込めませんでした";
+    $("out").textContent = e.message;
+  }
+}
+init();
+</script>
+</body>
+</html>
