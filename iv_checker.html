@@ -45,11 +45,14 @@ a{color:#ffd166}
     <div><label>評価基準</label><select id="key"><option value="energy">エナジー（きのみ＋食材＋スキル）</option><option value="ing">食材数</option><option value="skill">スキル発動回数</option></select></div>
     <div><label>評価レベル</label><select id="lv"><option>10</option><option>25</option><option selected>50</option><option>70</option><option>80</option></select></div>
   </div>
+  <div id="ingBox" style="display:none"><label>食材の集計方法</label><select id="imode"><option value="count">全食材の個数</option><option value="one">特定の食材の個数</option><option value="energy">全食材のエナジー</option></select>
+  <div id="oneBox" style="display:none"><label>集計する食材</label><select id="ingName"></select></div></div>
   <label>チームのおてぼ（自分以外の4体のうち何体が持っているか）</label><select id="team"><option value="0">0体</option><option value="1">1体</option><option value="2">2体</option><option value="3">3体</option><option value="4">4体</option></select>
   <label><input type="checkbox" id="tap"> 睡眠中も毎分タップする</label>
   <label style="margin-top:12px">サブスキル抽選前提：金スキル確定にする枠</label>
   <div class="chk"><span><input type="checkbox" class="gold" value="0"> Lv10</span><span><input type="checkbox" class="gold" value="1"> Lv25</span><span><input type="checkbox" class="gold" value="2"> Lv50</span></div>
 </div>
+<select id="saved" style="margin-bottom:8px"></select>
 <button type="button" id="add" style="background:#a98ee8;margin-bottom:8px">＋ この個体を比較に追加</button>
 <div id="cmp"></div>
 <button id="go" disabled>読み込み中…</button>
@@ -134,8 +137,11 @@ function evaluate(p, ind, key, tap, evo) {
   const cap = p.category === "スキル" || p.category === "オール" ? 2 : 1;
   const trig = awake * st.skillRate + (tap ? nightOk * st.skillRate : Math.min(nightOk * st.skillRate, cap));
   if (key === "skill") return trig;
-  const perIng = st.ingList.reduce((a, x) => a + x[1], 0);
-  if (key === "ing") return ingHelps * st.fr * perIng;
+  if (key === "ing") {
+    const mode = $("imode").value;
+    return ingHelps * st.fr * st.ingList.reduce((a, x) => a + (mode === "one" && x[0] !== $("ingName").value ? 0
+      : x[1] * (mode === "energy" ? ((EN.ingredients.find(i => i.jp === x[0]) || {}).base || 0) : 1)), 0);
+  }
   const b = (EN.berry.types.find(t => t.jp === p.type) || {}).base || 0;
   const berry = Math.max(b + ind.lv - 1, Math.round(b * Math.pow(1.025, ind.lv - 1)));
   const ingE = st.ingList.reduce((a, x) => a + x[1] * ((EN.ingredients.find(i => i.jp === x[0]) || {}).base || 0), 0);
@@ -210,7 +216,7 @@ function judge(c) {
     if (v >= mine * (1 - 1e-9)) prob += s.w * n.w;
   }
   const label = (list, v) => (list.find(x => x[0] === v) || [])[1] || v;
-  const fmt = v => key === "energy" ? Math.round(v).toLocaleString("ja-JP") : v.toFixed(key === "skill" ? 2 : 1);
+  const fmt = v => key === "energy" || (key === "ing" && $("imode").value === "energy") ? Math.round(v).toLocaleString("ja-JP") : key === "skill" ? `${v.toFixed(2)}回/日` : `${v.toFixed(1)}個/日`;
   const pct = x => x >= 0.01 ? (x * 100).toFixed(1) : (x * 100).toPrecision(2);
   const html = `<div class="box">
     <div style="font-weight:900;color:#ffd166">${title(c)}</div>
@@ -220,14 +226,14 @@ function judge(c) {
     <div style="margin-top:8px">この個体以上が出る確率${sel === "all" ? "" : `（${sel}の中で）`}：<b style="color:#ffd166">${pct(prob)}%</b>${prob > 0 ? `（約${Math.max(1, Math.round(1 / prob)).toLocaleString("ja-JP")}匹に1匹）` : ""}</div>
     ${sel === "all" ? "" : `<div>配列の出現率も含めると：<b>${pct(prob / patterns(p).length)}%</b></div>`}
     <div class="note" style="margin-top:10px">最高個体の例：食材配列 ${sel === "all" ? "全配列の平均" : sel}／性格↑ ${label(PKS.NATURES_UP, best.nu)}／性格↓ ${label(PKS.NATURES_DOWN, best.nd)}<br>サブ ${best.subs.slice(0, k).join("・")}</div></div>`;
-  return { c, mine, ratio: max > 0 ? mine / max : 0, rank: better + 1, total, fmt: fmt(mine), html };
+  return { c, mine, none: max <= 0, ratio: max > 0 ? mine / max : 0, rank: better + 1, total, fmt: fmt(mine), html };
 }
 
 const current = () => ({ name: chosen, pat: $("pat").value, nu: $("nu").value, nd: $("nd").value, subs: [0, 1, 2, 3, 4].map(i => $("s" + i).value), evo: Number($("evo").value) });
-const title = c => { const n = LIST.indexOf(c); return (n >= 0 ? `${n + 1}. ` : "") + c.name; };
+const title = c => c.label && c.label !== c.name ? `${c.name}（${c.label}）` : c.name;
 function drawList() {
   $("cmp").innerHTML = LIST.length ? `<div class="box">${LIST.map((c, i) => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;font-size:13px">
-    <span><b>${i + 1}. ${c.name}</b><br><span class="note">${c.pat === "all" ? "全配列" : c.pat}／${c.subs.filter(x => x !== "その他").join("・") || "サブなし"}</span></span>
+    <span><b>${i + 1}. ${title(c)}</b><br><span class="note">${c.pat === "all" ? "全配列" : c.pat}／${c.subs.filter(x => x !== "その他").join("・") || "サブなし"}</span></span>
     <button type="button" data-i="${i}" style="width:64px;padding:8px;font-size:12px">削除</button></div>`).join("")}</div>` : "";
   $("go").textContent = LIST.length ? `${LIST.length}体を比較する` : "判定する";
 }
@@ -239,12 +245,13 @@ async function run() {
     res.push(judge(c));
   }
   res.sort((a, b) => b.mine - a.mine);
+  const key = $("key").value;
   const top = Math.max(1e-9, res[0].mine);
-  const table = res.length < 2 ? "" : `<div class="box"><b>比較（${$("key").selectedOptions[0].textContent}）</b>${res.map((r, i) => `<div style="margin-top:10px;font-size:13px">
+  const table = res.length < 2 ? "" : `<div class="box"><b>ランキング（${$("key").selectedOptions[0].textContent}${key === "ing" ? "・" + $("imode").selectedOptions[0].textContent + ($("imode").value === "one" ? "：" + $("ingName").value : "") : ""}）</b>${res.map((r, i) => `<div style="margin-top:10px;font-size:13px">
     <b>${i + 1}位　${title(r.c)}</b>　${r.fmt}
     <div style="height:10px;border-radius:5px;background:#161029"><div style="height:100%;border-radius:5px;background:#7fd9a8;width:${r.mine / top * 100}%"></div></div>
-    <span class="note">同種内：最高の${(r.ratio * 100).toFixed(1)}%・${r.rank.toLocaleString("ja-JP")}位／${r.total.toLocaleString("ja-JP")}通り</span></div>`).join("")}</div>`;
-  $("out").innerHTML = table + res.map(r => r.html).join("");
+    ${key === "energy" ? `<span class="note">同種内：最高の${(r.ratio * 100).toFixed(1)}%・${r.rank.toLocaleString("ja-JP")}位／${r.total.toLocaleString("ja-JP")}通り</span>` : ""}</div>`).join("")}</div>`;
+  $("out").innerHTML = table + res.map(r => r.none ? `<div class="box">${title(r.c)}：この基準の食材は持ってきません</div>` : r.html).join("");
 }
 
 async function init() {
@@ -262,6 +269,23 @@ async function init() {
     $("list").onclick = e => { const b = e.target.closest("button"); if (!b) return; const top = $("list").scrollTop; onSpecies(b.dataset.n); $("list").scrollTop = top; };
     $("q").oninput = fill;
     onSpecies(DB[0].name);
+    $("ingName").innerHTML = EN.ingredients.map(i => opt(i.jp, i.jp)).join("");
+    const show = () => { $("ingBox").style.display = $("key").value === "ing" ? "" : "none"; $("oneBox").style.display = $("imode").value === "one" ? "" : "none"; };
+    $("key").onchange = $("imode").onchange = show;
+    show();
+    // 最適化ツール・食材シミュレーターで保存したポケモン
+    const mine = (PKS.loadSaved().list || []).filter(v => DB.some(p => p.name === v.p));
+    $("saved").innerHTML = opt("", mine.length ? `📂 登録ポケモンを比較に追加（${mine.length}体）` : "📂 登録ポケモンなし") +
+      mine.map((v, i) => opt(i, `${PKS.esc(v.label)}｜${v.p} Lv${v.lv}`)).join("");
+    $("saved").onchange = () => {
+      const v = mine[$("saved").value];
+      $("saved").value = "";
+      if (!v || LIST.length >= 10) return;
+      const p = DB.find(x => x.name === v.p);
+      LIST.push({ name: v.p, label: PKS.esc(v.label), pat: p.category === "食材" && patterns(p).includes(v.pat) ? v.pat : "all",
+        nu: v.nu, nd: v.nd, subs: v.subs.slice(), evo: Number($("evo").value) });
+      drawList();
+    };
     $("add").onclick = () => { if (LIST.length >= 10) return; LIST.push(current()); drawList(); };
     $("cmp").onclick = e => { const b = e.target.closest("button"); if (!b) return; LIST.splice(Number(b.dataset.i), 1); drawList(); };
     $("go").onclick = async () => {
