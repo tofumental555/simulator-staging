@@ -45,10 +45,13 @@ a{color:#ffd166}
     <div><label>評価基準</label><select id="key"><option value="energy">エナジー（きのみ＋食材＋スキル）</option><option value="ing">食材数</option><option value="skill">スキル発動回数</option></select></div>
     <div><label>評価レベル</label><select id="lv"><option>10</option><option>25</option><option selected>50</option><option>70</option><option>80</option></select></div>
   </div>
+  <label>チームのおてぼ（自分以外の4体のうち何体が持っているか）</label><select id="team"><option value="0">0体</option><option value="1">1体</option><option value="2">2体</option><option value="3">3体</option><option value="4">4体</option></select>
   <label><input type="checkbox" id="tap"> 睡眠中も毎分タップする</label>
   <label style="margin-top:12px">サブスキル抽選前提：金スキル確定にする枠</label>
   <div class="chk"><span><input type="checkbox" class="gold" value="0"> Lv10</span><span><input type="checkbox" class="gold" value="1"> Lv25</span><span><input type="checkbox" class="gold" value="2"> Lv50</span></div>
 </div>
+<button type="button" id="add" style="background:#a98ee8;margin-bottom:8px">＋ この個体を比較に追加</button>
+<div id="cmp"></div>
 <button id="go" disabled>読み込み中…</button>
 <div id="out" style="margin-top:12px"></div>
 <p class="note">
@@ -67,7 +70,7 @@ const RATE = { gold: 2, blue: 6, white: 12.5 }, COUNT = { gold: 7, blue: 6, whit
 const TYPES = "ノーマル ほのお みず でんき くさ こおり かくとう どく じめん ひこう エスパー むし いわ ゴースト ドラゴン あく はがね フェアリー".split(" ");
 const TCOL = "#9a9a8a #e8663c #4c8fe0 #e5b800 #55a84a #5cc3cf #c9503f #9d55b5 #b98d4a #7f9fe0 #e8608e #8ea52a #a99a5c #6c5a9e #5a64d6 #6a554c #6f97a8 #e88bc0".split(" ");
 const SPEC = { "きのみ": "🍒", "食材": "🍳", "スキル": "⚡", "オール": "⭐" };
-let chosen = "", spec = "";
+let chosen = "", spec = "", LIST = [];
 let DB = [], EN = null;
 const opt = (v, l) => `<option value="${v}">${l}</option>`;
 const kana = t => t.replace(/[ぁ-ゖ]/g, c => String.fromCharCode(c.charCodeAt(0) + 96));
@@ -123,7 +126,7 @@ function skillEnergy(p, sl, berry) {
 function evaluate(p, ind, key, tap, evo) {
   const st = PKS.pokemonStats(p, ind, { camp: false, campSpeed: 1, campInv: 1, timeMult: 1, ingPlus: 0, invPlus: 0, skillRateMult: 1, extraPerHelp: 0 });
   const n = st.cnt;
-  const speed = Math.min(n("おてスピM") * 0.14 + n("おてスピS") * 0.07 + n("おてぼ") * 0.05, 0.35);
+  const speed = Math.min(n("おてスピM") * 0.14 + n("おてスピS") * 0.07 + (n("おてぼ") + Number($("team").value)) * 0.05, 0.35);
   const perHour = 3600 / (st.baseTime * (1 - speed) * 0.45);
   const awake = 15.5 * perHour, night = 8.5 * perHour;
   const nightOk = tap ? night : Math.min(night, st.helpsUntilFull);
@@ -188,14 +191,14 @@ function subSets(k, goldSlots) {
   return [...merged].map(([a, m]) => { const set = a ? a.split(",") : []; return { subs: [0, 1, 2, 3, 4].map(i => set[i] || "その他"), w: m.w, c: m.c }; });
 }
 
-function run() {
-  const p = species(), key = $("key").value, lv = Number($("lv").value), tap = $("tap").checked;
-  if (!p) return;
+function judge(c) {
+  const p = DB.find(x => x.name === c.name), key = $("key").value, lv = Number($("lv").value), tap = $("tap").checked;
+  
   const k = SLOTS.filter(x => x <= lv).length;
-  const base = { p: p.name, lv, sl: 6 }, evo = $("slm").value === "evo" ? Number($("evo").value) : null;
-  const sel = $("pat").value, pats = sel === "all" ? patterns(p) : [sel];
+  const base = { p: p.name, lv, sl: 6 }, evo = $("slm").value === "evo" ? c.evo : null;
+  const sel = c.pat, pats = sel === "all" ? patterns(p) : [sel];
   const avg = ind => pats.reduce((a, pat) => a + evaluate(p, Object.assign({}, ind, { pat }), key, tap, evo), 0) / pats.length;
-  const mine = avg(Object.assign({}, base, { nu: $("nu").value, nd: $("nd").value, subs: [0, 1, 2, 3, 4].map(i => $("s" + i).value) }));
+  const mine = avg(Object.assign({}, base, { nu: c.nu, nd: c.nd, subs: c.subs }));
   const sets = subSets(k, [...document.querySelectorAll(".gold:checked")].map(x => Number(x.value))), nats = natures();
   let max = -1, best = null, prob = 0, better = 0, total = 0;
   for (const s of sets) for (const n of nats) {
@@ -209,13 +212,39 @@ function run() {
   const label = (list, v) => (list.find(x => x[0] === v) || [])[1] || v;
   const fmt = v => key === "energy" ? Math.round(v).toLocaleString("ja-JP") : v.toFixed(key === "skill" ? 2 : 1);
   const pct = x => x >= 0.01 ? (x * 100).toFixed(1) : (x * 100).toPrecision(2);
-  $("out").innerHTML = `<div class="box">
+  const html = `<div class="box">
+    <div style="font-weight:900;color:#ffd166">${title(c)}</div>
     <div class="note">最高個体に対して</div><div class="big">${max > 0 ? (mine / max * 100).toFixed(1) : "0"}%</div>
     <div>あなたの個体：${fmt(mine)} ／ 最高：${fmt(max)}</div>
     <div style="margin-top:10px;font-size:18px">順位：<b style="color:#ffd166">${(better + 1).toLocaleString("ja-JP")}位</b> ／ ${total.toLocaleString("ja-JP")}通り中</div>
     <div style="margin-top:8px">この個体以上が出る確率${sel === "all" ? "" : `（${sel}の中で）`}：<b style="color:#ffd166">${pct(prob)}%</b>${prob > 0 ? `（約${Math.max(1, Math.round(1 / prob)).toLocaleString("ja-JP")}匹に1匹）` : ""}</div>
     ${sel === "all" ? "" : `<div>配列の出現率も含めると：<b>${pct(prob / patterns(p).length)}%</b></div>`}
     <div class="note" style="margin-top:10px">最高個体の例：食材配列 ${sel === "all" ? "全配列の平均" : sel}／性格↑ ${label(PKS.NATURES_UP, best.nu)}／性格↓ ${label(PKS.NATURES_DOWN, best.nd)}<br>サブ ${best.subs.slice(0, k).join("・")}</div></div>`;
+  return { c, mine, ratio: max > 0 ? mine / max : 0, rank: better + 1, total, fmt: fmt(mine), html };
+}
+
+const current = () => ({ name: chosen, pat: $("pat").value, nu: $("nu").value, nd: $("nd").value, subs: [0, 1, 2, 3, 4].map(i => $("s" + i).value), evo: Number($("evo").value) });
+const title = c => { const n = LIST.indexOf(c); return (n >= 0 ? `${n + 1}. ` : "") + c.name; };
+function drawList() {
+  $("cmp").innerHTML = LIST.length ? `<div class="box">${LIST.map((c, i) => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;font-size:13px">
+    <span><b>${i + 1}. ${c.name}</b><br><span class="note">${c.pat === "all" ? "全配列" : c.pat}／${c.subs.filter(x => x !== "その他").join("・") || "サブなし"}</span></span>
+    <button type="button" data-i="${i}" style="width:64px;padding:8px;font-size:12px">削除</button></div>`).join("")}</div>` : "";
+  $("go").textContent = LIST.length ? `${LIST.length}体を比較する` : "判定する";
+}
+async function run() {
+  const targets = LIST.length ? LIST : [current()], res = [];
+  for (const c of targets) {
+    $("go").textContent = `計算中…（${res.length + 1}/${targets.length}）`;
+    await new Promise(ok => setTimeout(ok, 30));
+    res.push(judge(c));
+  }
+  res.sort((a, b) => b.mine - a.mine);
+  const top = Math.max(1e-9, res[0].mine);
+  const table = res.length < 2 ? "" : `<div class="box"><b>比較（${$("key").selectedOptions[0].textContent}）</b>${res.map((r, i) => `<div style="margin-top:10px;font-size:13px">
+    <b>${i + 1}位　${title(r.c)}</b>　${r.fmt}
+    <div style="height:10px;border-radius:5px;background:#161029"><div style="height:100%;border-radius:5px;background:#7fd9a8;width:${r.mine / top * 100}%"></div></div>
+    <span class="note">同種内：最高の${(r.ratio * 100).toFixed(1)}%・${r.rank.toLocaleString("ja-JP")}位／${r.total.toLocaleString("ja-JP")}通り</span></div>`).join("")}</div>`;
+  $("out").innerHTML = table + res.map(r => r.html).join("");
 }
 
 async function init() {
@@ -233,7 +262,14 @@ async function init() {
     $("list").onclick = e => { const b = e.target.closest("button"); if (!b) return; const top = $("list").scrollTop; onSpecies(b.dataset.n); $("list").scrollTop = top; };
     $("q").oninput = fill;
     onSpecies(DB[0].name);
-    $("go").onclick = () => { $("go").textContent = "計算中…"; setTimeout(() => { try { run(); } catch (e) { $("out").textContent = "計算エラー：" + e.message; } $("go").textContent = "判定する"; }, 30); };
+    $("add").onclick = () => { if (LIST.length >= 10) return; LIST.push(current()); drawList(); };
+    $("cmp").onclick = e => { const b = e.target.closest("button"); if (!b) return; LIST.splice(Number(b.dataset.i), 1); drawList(); };
+    $("go").onclick = async () => {
+      $("go").disabled = $("add").disabled = true;
+      try { await run(); } catch (e) { $("out").textContent = "計算エラー：" + e.message; }
+      $("go").disabled = $("add").disabled = false;
+      drawList();
+    };
     $("go").disabled = false;
     $("go").textContent = "判定する";
   } catch (e) {
