@@ -133,6 +133,13 @@ function skillEnergy(p, sl, berry) {
   return 0;
 }
 
+// 夜にためられる回数の期待値：上限（1回か2回）を超える分は消えるので、E[min(発動回数, 上限)] で計算する
+function cappedSkill(n, p, cap) {
+  if (n <= 0 || p <= 0) return 0;
+  const p0 = Math.pow(1 - p, n), p1 = n >= 1 ? n * p * Math.pow(1 - p, n - 1) : n * p;
+  return cap === 1 ? 1 - p0 : 2 - 2 * p0 - p1;
+}
+
 // 1個体の1日あたりの成績
 function evaluate(p, ind, key, tap, evo) {
   const st = PKS.pokemonStats(p, ind, { camp: false, campSpeed: 1, campInv: 1, timeMult: 1, ingPlus: 0, invPlus: 0, skillRateMult: 1, extraPerHelp: 0 });
@@ -143,7 +150,7 @@ function evaluate(p, ind, key, tap, evo) {
   const nightOk = tap ? night : Math.min(night, st.helpsUntilFull);
   const ingHelps = awake + nightOk;
   const cap = p.category === "スキル" || p.category === "オール" ? 2 : 1;
-  const trig = awake * st.skillRate + (tap ? nightOk * st.skillRate : Math.min(nightOk * st.skillRate, cap));
+  const trig = awake * st.skillRate + (tap ? nightOk * st.skillRate : cappedSkill(nightOk, st.skillRate, cap));
   if (key === "skill") return trig;
   if (key === "ing") {
     const mode = $("imode").value;
@@ -212,7 +219,7 @@ function judge(c) {
   const base = { p: p.name, lv, sl: 6 }, evo = $("slm").value === "evo" ? c.evo : null;
   const sel = c.pat, pats = sel === "all" ? patterns(p) : [sel];
   const avg = ind => pats.reduce((a, pat) => a + evaluate(p, Object.assign({}, ind, { pat }), key, tap, evo), 0) / pats.length;
-  const mine = avg(Object.assign({}, base, { nu: c.nu, nd: c.nd, subs: c.subs }));
+  const mine = avg(Object.assign({}, base, { nu: c.nu, nd: c.nd, subs: c.subs.map((x, i) => i < k ? x : "その他") }));
   const sets = subSets(k, [...document.querySelectorAll(".gold:checked")].map(x => Number(x.value))), nats = natures();
   let max = -1, best = null, prob = 0, better = 0, total = 0;
   for (const s of sets) for (const n of nats) {
@@ -223,18 +230,33 @@ function judge(c) {
     if (v > mine * (1 + 1e-9)) better += count;
     if (v >= mine * (1 - 1e-9)) prob += s.w * n.w;
   }
+  // 最高個体のうち、外しても成績が変わらない枠は「何でも可」にする（スキルレベル系から先に確認）
+  if (best) {
+    const subs = best.subs.slice();
+    [...Array(k).keys()].sort((a, b) => /スキルレベル/.test(subs[b]) - /スキルレベル/.test(subs[a])).forEach(i => {
+      const t = subs.slice(); t[i] = "その他";
+      if (avg(Object.assign({}, best, { subs: t })) >= max * (1 - 1e-12)) subs[i] = "その他";
+    });
+    best = Object.assign({}, best, { subs });
+  }
+  // 比較対象にない構成になっていないかを確認する
+  const open_ = c.subs.slice(0, k).filter(x => x !== "その他"), warn = [];
+  if (new Set(open_).size < open_.length) warn.push("同じサブスキルが2枠以上に入っています");
+  const badGold = [...document.querySelectorAll(".gold:checked")].map(x => Number(x.value)).filter(i => i < k && c.subs[i] !== "その他" && rarity(c.subs[i]) !== "gold");
+  if (badGold.length) warn.push(`金スキル確定にしたLv${badGold.map(i => SLOTS[i]).join("・")}の枠が、金スキルではありません`);
+  if (mine > max * (1 + 1e-9) && !warn.length) warn.push("原因不明で最高個体を上回りました。この画面を開発者に共有してください");
   const label = (list, v) => (list.find(x => x[0] === v) || [])[1] || v;
   const fmt = v => key === "energy" || (key === "ing" && $("imode").value === "energy") ? Math.round(v).toLocaleString("ja-JP") : key === "skill" ? `${v.toFixed(2)}回/日` : `${v.toFixed(1)}個/日`;
   const pct = x => x >= 0.01 ? (x * 100).toFixed(1) : (x * 100).toPrecision(2);
   const html = `<div class="box">
     <div style="font-weight:900;color:#ffd166">${title(c)}　Lv${lv}（サブスキル${k}個）</div>
-    <div class="note">最高個体に対して</div><div class="big">${max > 0 ? (mine / max * 100).toFixed(1) : "0"}%</div>
+    ${warn.length ? `<div style="color:#ff9e9e;font-size:12px;margin-bottom:6px">⚠ ${warn.join("／")}</div>` : ""}<div class="note">最高個体に対して</div><div class="big">${max > 0 ? (mine / max * 100).toFixed(1) : "0"}%</div>
     <div>あなたの個体：${fmt(mine)} ／ 最高：${fmt(max)}</div>
     <div style="margin-top:10px;font-size:18px">順位：<b style="color:#ffd166">${(better + 1).toLocaleString("ja-JP")}位</b> ／ ${total.toLocaleString("ja-JP")}通り中（<b style="color:#ffd166">上位${topPct(better + 1, total)}%</b>）</div>
     <div style="margin-top:8px">この個体以上が出る確率${sel === "all" ? "" : `（${sel}の中で）`}：<b style="color:#ffd166">${pct(prob)}%</b>${prob > 0 ? `（約${Math.max(1, Math.round(1 / prob)).toLocaleString("ja-JP")}匹に1匹）` : ""}</div>
     ${sel === "all" ? "" : `<div>配列の出現率も含めると：<b>${pct(prob / patterns(p).length)}%</b></div>`}
     <div class="note" style="margin-top:10px;color:#ece6fa">あなたの個体：食材配列 ${sel === "all" ? "全配列の平均" : sel}／性格↑ ${label(PKS.NATURES_UP, c.nu)}／性格↓ ${label(PKS.NATURES_DOWN, c.nd)}<br>サブ ${c.subs.slice(0, k).map((x, i) => `Lv${SLOTS[i]} ${x}`).join("・") || "なし"}</div>
-    <div class="note" style="margin-top:10px">最高個体の例：食材配列 ${sel === "all" ? "全配列の平均" : sel}／性格↑ ${label(PKS.NATURES_UP, best.nu)}／性格↓ ${label(PKS.NATURES_DOWN, best.nd)}<br>サブ ${best.subs.slice(0, k).join("・")}</div></div>`;
+    <div class="note" style="margin-top:10px">最高個体の例：食材配列 ${sel === "all" ? "全配列の平均" : sel}／性格↑ ${label(PKS.NATURES_UP, best.nu)}／性格↓ ${label(PKS.NATURES_DOWN, best.nd)}<br>サブ ${best.subs.slice(0, k).filter(x => x !== "その他").concat(best.subs.slice(0, k).includes("その他") ? [`残り${best.subs.slice(0, k).filter(x => x === "その他").length}枠は何でも可`] : []).join("・")}</div></div>`;
   return { c, mine, none: max <= 0, ratio: max > 0 ? mine / max : 0, rank: better + 1, total, fmt: fmt(mine), html };
 }
 
