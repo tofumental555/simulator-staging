@@ -46,19 +46,8 @@ a{color:#ffd166}
   <label>食材配列（全配列＝配列の違いを平均して比べる）</label><select id="pat"></select>
   <div class="row"><div><label>スキルレベル</label><select id="slm"><option value="max">最大</option><option value="evo">進化分のみ</option></select></div>
   <div><label>進化回数（進化分のみの場合）</label><select id="evo"><option value="0">0回（Lv1）</option><option value="1">1回（Lv2）</option><option value="2">2回（Lv3）</option></select></div></div>
+  <label>現在のレベル</label><input type="number" id="curLv" min="1" max="100" value="50" inputmode="numeric" style="width:100%;padding:9px;border-radius:9px;background:#161029;color:#ece6fa;border:1px solid rgba(169,142,232,.4);font-size:16px">
   <div id="subs" class="row"></div>
-  <div class="row">
-    <div><label>評価基準</label><select id="key"><option value="energy">エナジー（きのみ＋食材＋スキル）</option><option value="ing">食材数</option><option value="skill">スキル発動回数</option></select></div>
-    <div><label>評価レベル（ポケモンごと）</label><input type="number" id="lv" min="1" max="100" value="50" inputmode="numeric" style="width:100%;padding:9px;border-radius:9px;background:#161029;color:#ece6fa;border:1px solid rgba(169,142,232,.4);font-size:16px"></div>
-  </div>
-  <div class="chips" id="lvs"><button type="button" data-v="10">Lv10</button><button type="button" data-v="25">Lv25</button><button type="button" data-v="50">Lv50</button><button type="button" data-v="60">Lv60</button><button type="button" data-v="70">Lv70</button><button type="button" data-v="80">Lv80</button></div>
-  <div class="note" id="lvNote"></div>
-  <div id="ingBox" style="display:none"><label>食材の集計方法</label><select id="imode"><option value="count">全食材の個数</option><option value="one">特定の食材の個数</option><option value="energy">全食材のエナジー</option></select>
-  <div id="oneBox" style="display:none"><label>集計する食材</label><select id="ingName"></select></div></div>
-  <label>チームのおてぼ（自分以外の4体のうち何体が持っているか）</label><select id="team"><option value="0">0体</option><option value="1">1体</option><option value="2">2体</option><option value="3">3体</option><option value="4">4体</option></select>
-  <label><input type="checkbox" id="tap"> 睡眠中も毎分タップする</label>
-  <label style="margin-top:12px">サブスキル抽選前提：金スキル確定にする枠</label>
-  <div class="chk"><span><input type="checkbox" class="gold" value="0"> Lv10</span><span><input type="checkbox" class="gold" value="1"> Lv25</span><span><input type="checkbox" class="gold" value="2"> Lv50</span></div>
 </div>
 <div class="box">
   <div style="font-weight:900;font-size:14px;margin-bottom:8px">📂 登録ポケモンを比較に追加</div>
@@ -67,6 +56,24 @@ a{color:#ffd166}
   <div id="saved" class="grid"></div>
 </div>
 <button type="button" id="add" style="background:#a98ee8;margin-bottom:8px">＋ この個体を比較に追加</button>
+<div class="box">
+  <div style="font-weight:900;font-size:14px">⚖️ 評価の条件</div>
+  <div class="row">
+    <div><label>評価基準</label><select id="key"><option value="energy">エナジー（きのみ＋食材＋スキル）</option><option value="ing">食材数</option><option value="skill">スキル発動回数</option></select></div>
+    <div><label>評価レベル</label><input type="number" id="lv" min="1" max="100" value="50" inputmode="numeric" style="width:100%;padding:9px;border-radius:9px;background:#161029;color:#ece6fa;border:1px solid rgba(169,142,232,.4);font-size:16px"></div>
+  </div>
+  <div class="chips" id="lvs"><button type="button" data-v="10">Lv10</button><button type="button" data-v="25">Lv25</button><button type="button" data-v="50">Lv50</button><button type="button" data-v="60">Lv60</button><button type="button" data-v="70">Lv70</button><button type="button" data-v="80">Lv80</button></div>
+  <div class="note" id="lvNote"></div>
+  <div class="row" id="bulk" style="margin:6px 0">
+    <button type="button" data-all="same" style="padding:10px;font-size:12px"></button>
+    <button type="button" data-all="now" style="padding:10px;font-size:12px">全部 現在レベルにする</button></div>
+  <div id="ingBox" style="display:none"><label>食材の集計方法</label><select id="imode"><option value="count">全食材の個数</option><option value="one">特定の食材の個数</option><option value="energy">全食材のエナジー</option></select>
+  <div id="oneBox" style="display:none"><label>集計する食材</label><select id="ingName"></select></div></div>
+  <label>チームのおてぼ（自分以外の4体のうち何体が持っているか）</label><select id="team"><option value="0">0体</option><option value="1">1体</option><option value="2">2体</option><option value="3">3体</option><option value="4">4体</option></select>
+  <label><input type="checkbox" id="tap"> 睡眠中も毎分タップする</label>
+  <label style="margin-top:12px">サブスキル抽選前提：金スキル確定にする枠</label>
+  <div class="chk"><span><input type="checkbox" class="gold" value="0"> Lv10</span><span><input type="checkbox" class="gold" value="1"> Lv25</span><span><input type="checkbox" class="gold" value="2"> Lv50</span></div>
+</div>
 <div id="cmp"></div>
 <button id="go" disabled>読み込み中…</button>
 <div id="out" style="margin-top:12px"></div>
@@ -86,7 +93,7 @@ const RATE = { gold: 2, blue: 6, white: 12.5 }, COUNT = { gold: 7, blue: 6, whit
 const TYPES = "ノーマル ほのお みず でんき くさ こおり かくとう どく じめん ひこう エスパー むし いわ ゴースト ドラゴン あく はがね フェアリー".split(" ");
 const TCOL = "#9a9a8a #e8663c #4c8fe0 #e5b800 #55a84a #5cc3cf #c9503f #9d55b5 #b98d4a #7f9fe0 #e8608e #8ea52a #a99a5c #6c5a9e #5a64d6 #6a554c #6f97a8 #e88bc0".split(" ");
 const SPEC = { "きのみ": "🍒", "食材": "🍳", "スキル": "⚡", "オール": "⭐" };
-let chosen = "", spec = "", LIST = [], bulkLv = 50;
+let chosen = "", spec = "", LIST = [];
 let DB = [], EN = null;
 const opt = (v, l) => `<option value="${v}">${l}</option>`;
 const kana = t => t.replace(/[ぁ-ゖ]/g, c => String.fromCharCode(c.charCodeAt(0) + 96));
@@ -265,23 +272,21 @@ function judge(c) {
   return { c, mine, none: max <= 0, ratio: max > 0 ? mine / max : 0, rank: better + 1, total, fmt: fmt(mine), html };
 }
 
-const current = () => ({ name: chosen, pat: $("pat").value, nu: $("nu").value, nd: $("nd").value, subs: [0, 1, 2, 3, 4].map(i => $("s" + i).value), evo: Number($("evo").value), lv: level() });
+const current = () => ({ name: chosen, pat: $("pat").value, nu: $("nu").value, nd: $("nd").value, subs: [0, 1, 2, 3, 4].map(i => $("s" + i).value), evo: Number($("evo").value), lv: level(), rlv: Math.min(100, Math.max(1, Math.round(Number($("curLv").value)) || 50)) });
 const title = c => c.label && c.label !== c.name ? `${c.name}（${c.label}）` : c.name;
 const level = () => Math.min(100, Math.max(1, Math.round(Number($("lv").value)) || 50));
 function showLevel() {
   const n = SLOTS.filter(x => x <= level()).length;
   $("lvNote").textContent = `Lv${level()}で解放されるサブスキル：${n ? n + "個（" + SLOTS.slice(0, n).map(x => "Lv" + x).join("・") + "の枠）" : "なし"}`;
+  $("bulk").firstElementChild.textContent = `全部 Lv${level()} にする`;
   [...$("lvs").children].forEach(b => b.classList.toggle("on", Number(b.dataset.v) === level()));
 }
 // 順位を上位%に（0.1%未満は有効数字2桁）
 const topPct = (rank, total) => { const x = rank / total * 100; return x >= 0.1 ? x.toFixed(1) : x.toPrecision(2); };
 function drawList() {
-  $("cmp").innerHTML = LIST.length ? `<div class="box">
-    <div style="display:flex;gap:6px;align-items:center;margin-bottom:6px;font-size:13px">Lv<input type="number" id="bulkLv" min="1" max="100" value="${bulkLv}" inputmode="numeric" style="width:72px;padding:8px;border-radius:8px;background:#161029;color:#ece6fa;border:1px solid rgba(169,142,232,.4);font-size:16px">
-    <button type="button" data-all="same" style="flex:1;padding:10px;font-size:12px">全部このレベルにする</button></div>
-    <button type="button" data-all="now" style="padding:9px;font-size:12px;margin-bottom:10px">全部 現在レベルにする</button>${LIST.map((c, i) => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;font-size:13px">
-    <span><b>${i + 1}. ${title(c)}</b><br><span class="note">${c.pat === "all" ? "全配列" : c.pat}／${c.subs.filter(x => x !== "その他").join("・") || "サブなし"}</span></span>
-    <label style="margin:0">Lv<input type="number" class="rowLv" data-i="${i}" min="1" max="100" value="${c.lv}" inputmode="numeric" style="width:64px;margin-left:4px;padding:6px;border-radius:8px;background:#161029;color:#ece6fa;border:1px solid rgba(169,142,232,.4);font-size:16px"></label>
+  $("cmp").innerHTML = LIST.length ? `<div class="box">${LIST.map((c, i) => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;font-size:13px">
+    <span><b>${i + 1}. ${title(c)}</b><br><span class="note">現在Lv${c.rlv || "-"}／${c.pat === "all" ? "全配列" : c.pat}／${c.subs.filter(x => x !== "その他").join("・") || "サブなし"}</span></span>
+    <label style="margin:0">評価Lv<input type="number" class="rowLv" data-i="${i}" min="1" max="100" value="${c.lv}" inputmode="numeric" style="width:64px;margin-left:4px;padding:6px;border-radius:8px;background:#161029;color:#ece6fa;border:1px solid rgba(169,142,232,.4);font-size:16px"></label>
     <button type="button" data-i="${i}" style="width:64px;padding:8px;font-size:12px">削除</button></div>`).join("")}</div>` : "";
   $("go").textContent = LIST.length ? `${LIST.length}体を比較する` : "判定する";
 }
@@ -354,9 +359,14 @@ async function init() {
     $("lvs").onclick = e => { const b = e.target.closest("button"); if (b) { $("lv").value = b.dataset.v; showLevel(); drawList(); } };
     $("lv").oninput = () => { showLevel(); drawList(); };
     showLevel();
+    $("bulk").onclick = e => {   // 比較リスト全員の評価レベルを一括設定
+      const b = e.target.closest("button"); if (!b) return;
+      if (!LIST.length) { $("lvNote").textContent = "先にポケモンを比較に追加してください"; return; }
+      LIST.forEach(c => { c.lv = b.dataset.all === "same" ? level() : (c.rlv || c.lv); });
+      drawList();
+    };
     $("cmp").onchange = e => {   // 比較リストの各ポケモンのレベルを変更
       const lv = Math.min(100, Math.max(1, Math.round(Number(e.target.value)) || 50));
-      if (e.target.id === "bulkLv") { bulkLv = e.target.value = lv; return; }
       if (!e.target.classList.contains("rowLv")) return;
       const c = LIST[Number(e.target.dataset.i)];
       c.lv = Math.min(100, Math.max(1, Math.round(Number(e.target.value)) || c.lv));
@@ -364,10 +374,6 @@ async function init() {
     };
     $("add").onclick = () => { if (LIST.length >= 10) return; LIST.push(current()); drawList(); };
     $("cmp").onclick = e => { const b = e.target.closest("button"); if (!b) return;
-      if (b.dataset.all) {   // 全員のレベルを一括設定（手入力の個体は「現在レベル」では変えない）
-        LIST.forEach(c => { c.lv = b.dataset.all === "same" ? bulkLv : Math.min(100, c.rlv || c.lv); });
-        drawList(); return;
-      }
       LIST.splice(Number(b.dataset.i), 1); drawList(); document.dispatchEvent(new Event("cmpchange")); };
     $("go").onclick = async () => {
       $("go").disabled = $("add").disabled = true;
