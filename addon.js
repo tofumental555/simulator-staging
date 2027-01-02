@@ -1,6 +1,22 @@
 /* エナジー最適化ツール v8.5 追加分：きのみゾーン／月曜3食モード
    optimizer.js (v8.2) の「後」に読み込む */
 (() => {
+/* ---- 睡眠中タップなしのスキル回数：E[min(発動回数, 上限)] に修正（optimizer.js の該当行を読み替える） ---- */
+window.pksCapExp = (lam, p, cap) => {   // lam＝平均発動回数, p＝1回あたりの発動率
+  if (lam <= 0 || p <= 0) return 0;
+  const n = lam / p, p0 = Math.pow(1 - Math.min(p, 1), n);
+  if (cap === 1) return 1 - p0;
+  const p1 = n >= 1 ? n * p * Math.pow(1 - p, n - 1) : lam;
+  return 2 - 2 * p0 - p1;
+};
+const patch = (fn, re, to) => {
+  const src = fn.toString();
+  if (!re.test(src)) { console.warn("夜のスキル回数の修正を適用できませんでした：" + fn.name); return fn; }
+  return (0, eval)("(" + src.replace(re, to) + ")");
+};
+simulate = patch(simulate, /const room = Math\.max\(0, c\.capNight - nightTrig\[i\]\);\s*trig = Math\.min\(trig, room\); nightTrig\[i\] \+= trig;/,
+  "const a = nightTrig[i], b = a + trig; trig = pksCapExp(b, c.skillRate, c.capNight) - pksCapExp(a, c.skillRate, c.capNight); nightTrig[i] = b;");
+dailyStats = patch(dailyStats, /Math\.min\(sleepTrig, c\.capNight\)/, "pksCapExp(sleepTrig, c.skillRate, c.capNight)");
 const ZE = [1408, 2002, 2762, 3813, 5264, 7274];   // サイコブレイクのエナジー Lv1〜6
 const ZP = [0.6, 0.8, 1.0, 1.2, 1.6, 2.0];         // きのみゾーン上昇％ Lv1〜6
 const ZMAX = 24;
